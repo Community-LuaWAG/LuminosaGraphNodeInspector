@@ -1,5 +1,5 @@
 -- =============================================================================
---  Luminosa/Lumi/node.lua
+--  Luminosa/Lumi/Basic/node.lua
 --
 --  结点登记表（2026-11-17）。**这是"谁是结点"的唯一真相。**
 --
@@ -34,7 +34,7 @@
 --    免得同一个项目里"group"指两件事。
 --
 --  用法：
---      local node = require("Lumi.node").node
+--      local node = require("Lumi.Basic.node").node
 --
 --      -- 纯图论：只有 id 与出边
 --      node{ id = "stage_1@Normal", edges = { "stage_1_boss@Normal" }, kind = "stage", cluster = "Normal" }
@@ -79,7 +79,7 @@ M.terminals = {}
 local registered = setmetatable({}, { __mode = "k" })
 
 -- -----------------------------------------------------------------------------
---  统一的报错入口（与 Lumi/text.lua 同一条）
+--  统一的报错入口（与 Lumi/Basic/text.lua 同一条）
 -- -----------------------------------------------------------------------------
 local function fail(where, got, want)
     wag.fail {

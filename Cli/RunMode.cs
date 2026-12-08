@@ -1,10 +1,11 @@
 // =============================================================================
 //  Cli/RunMode.cs
 //
-//  `--run` 模式：不开窗口，绑定一次 Lumi.node，把结果写成 JSON，退出。
+//  `--run` 模式：不开窗口，绑定一次 node.lua，把结果写成 JSON，退出。
 //
 //  用法：
-//      LuminosaGraphNodeInspector.exe --run --node <node.lua> --root <项目根> --out <json>
+//      LuminosaGraphNodeInspector.exe --run --node <node.lua> --module <模块名>
+//          --luminosa <Luminosa目录> [--scan-root <项目脚本目录>] --out <json>
 //
 //  【为什么要有这个模式】GUI 每次"重新扫描"都会**再起一个自己**（子进程）：
 //     · 超时可以直接杀进程（.NET 不能安全中止线程）
@@ -15,6 +16,7 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Text.Json;
 using LuminosaGraphNodeInspector.Lua;
 
 namespace LuminosaGraphNodeInspector.Cli;
@@ -35,7 +37,9 @@ internal static class RunMode
     internal static int Execute(string[] args)
     {
         string node = null;
-        string root = null;
+        string nodeModule = null;
+        string luminosaRoot = null;
+        string scanRoot = null;
         string output = null;
 
         for (var i = 1; i < args.Length; ++i)
@@ -43,31 +47,59 @@ internal static class RunMode
             switch (args[i])
             {
                 case "--node" when i + 1 < args.Length: node = args[++i]; break;
-                case "--root" when i + 1 < args.Length: root = args[++i]; break;
+                case "--module" when i + 1 < args.Length: nodeModule = args[++i]; break;
+                case "--luminosa" when i + 1 < args.Length: luminosaRoot = args[++i]; break;
+                case "--scan-root" when i + 1 < args.Length: scanRoot = args[++i]; break;
                 case "--out" when i + 1 < args.Length: output = args[++i]; break;
                 default:
                     return Fail($"无法识别的参数：{args[i]}");
             }
         }
 
-        if (string.IsNullOrEmpty(node) || string.IsNullOrEmpty(root))
+        if (string.IsNullOrEmpty(node) || string.IsNullOrEmpty(luminosaRoot) ||
+            string.IsNullOrEmpty(nodeModule) || string.IsNullOrEmpty(output))
         {
-            return Fail("用法：--run --node <node.lua> --root <项目根> [--out <json>]");
+            return Fail("用法：--run --node <node.lua> --module <模块名> --luminosa <Luminosa目录> [--scan-root <项目脚本目录>] --out <json>");
         }
         if (!File.Exists(node))
         {
             return Fail($"绑定的 node.lua 不存在：{node}");
         }
-        if (!Directory.Exists(root))
+        if (!Directory.Exists(luminosaRoot))
         {
-            return Fail($"项目根不存在：{root}");
+            return Fail($"Luminosa 目录不存在：{luminosaRoot}");
         }
 
         // 扫描计划（层序 + 排序 + 去重）在 C# 侧生成；Lua 只负责按清单加载
-        var layers = Scan.ProjectScan.Build(Path.GetFullPath(root), Path.GetFullPath(node));
-        var result = Bootstrap.Run(Path.GetFullPath(node), Path.GetFullPath(root), layers);
+        if (!Scan.ProjectScan.TryResolveNode(node, out var actualLuminosa, out var actualModule) ||
+            !string.Equals(Path.GetFullPath(actualLuminosa), Path.GetFullPath(luminosaRoot), StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(actualModule, nodeModule, StringComparison.Ordinal))
+        {
+            return Fail("node.lua、模块名与 Luminosa 目录不匹配");
+        }
+        if (!string.IsNullOrWhiteSpace(scanRoot) && !Directory.Exists(scanRoot))
+        {
+            return Fail($"扫描目录不存在：{scanRoot}");
+        }
 
-        var json = result.Ok ? result.RawJson : "{\"ok\":false,\"error\":"
+        BootstrapResult result;
+        var toolError = false;
+        try
+        {
+            var layers = Scan.ProjectScan.Build(Path.GetFullPath(luminosaRoot), nodeModule,
+                string.IsNullOrWhiteSpace(scanRoot) ? null : Path.GetFullPath(scanRoot),
+                Path.GetFullPath(node));
+            result = Bootstrap.Run(Path.GetFullPath(node), nodeModule,
+                Path.GetFullPath(luminosaRoot), layers);
+        }
+        catch (Exception ex)
+        {
+            toolError = true;
+            result = new BootstrapResult { Ok = false, Error = ex.Message };
+        }
+
+        var json = result.Ok ? result.RawJson : "{\"ok\":false,\"tool_error\":"
+            + (toolError ? "true" : "false") + ",\"error\":"
             + JsonEscape(result.Error ?? "未知错误") + "}";
 
         if (!string.IsNullOrEmpty(output))
@@ -86,13 +118,15 @@ internal static class RunMode
                 return Fail($"写输出文件失败：{ex.Message}");
             }
         }
-        else
+        if (!result.Ok)
         {
-            // 没有 --out 就打到 stdout（GUI 模式下无控制台，但命令行调用可见）
-            Console.Out.Write(json);
+            return ExitToolMisuse;
         }
-
-        return result.Ok ? ExitOk : ExitToolMisuse;
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.TryGetProperty("ok", out var graphOk) &&
+               graphOk.ValueKind == JsonValueKind.True
+            ? ExitOk
+            : ExitGraphError;
     }
 
     private static int Fail(string message)

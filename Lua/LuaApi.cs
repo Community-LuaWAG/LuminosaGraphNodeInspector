@@ -1,80 +1,42 @@
 // =============================================================================
 //  Lua/LuaApi.cs
 //
-//  P/Invoke 到 **自带的 lua51.dll**（LuaJIT 2.1，与引擎同一个解释器）。
-//
-//  【为什么只有这几个函数】"Lua 侧自举"：假 wag、绑定、扫描、序列化全在
-//    Scripts/bootstrap.lua 里做；C# **不碰 Lua 表、不注册托管回调**。
-//    ⇒ 不会出现"托管回调里抛异常穿过 Lua 栈"那类事故。
-//
-//  【调用约定】LuaJIT 的 C API 是 cdecl（LUA_API = extern "C"）。
+//  KopiLua's pure C# Lua 5.1 VM. The scan bootstrap remains in Lua; this class
+//  only exposes the small VM surface the host needs.
 // =============================================================================
 
-using System;
-using System.Runtime.InteropServices;
+using KopiLuaLua = KopiLua.Lua;
+using System.Text;
 
 namespace LuminosaGraphNodeInspector.Lua;
 
 internal static class LuaApi
 {
-    private const string Dll = "lua51.dll";
-    private const CallingConvention Cdecl = CallingConvention.Cdecl;
+    internal static KopiLuaLua.lua_State luaL_newstate() => KopiLuaLua.lua_open();
+    internal static void luaL_openlibs(KopiLuaLua.lua_State state) => KopiLuaLua.luaL_openlibs(state);
+    internal static void lua_close(KopiLuaLua.lua_State state) => KopiLuaLua.lua_close(state);
 
-    // ---- 状态 ----
-    [DllImport(Dll, CallingConvention = Cdecl)]
-    internal static extern IntPtr luaL_newstate();
+    internal static int luaL_loadstring(KopiLuaLua.lua_State state, string source) =>
+        KopiLuaLua.luaL_loadstring(state, new KopiLuaLua.CharPtr(source));
 
-    [DllImport(Dll, CallingConvention = Cdecl)]
-    internal static extern void luaL_openlibs(IntPtr L);
+    internal static int lua_pcall(KopiLuaLua.lua_State state, int nargs, int nresults, int errfunc) =>
+        KopiLuaLua.lua_pcall(state, nargs, nresults, errfunc);
 
-    [DllImport(Dll, CallingConvention = Cdecl)]
-    internal static extern void lua_close(IntPtr L);
+    internal static void lua_settop(KopiLuaLua.lua_State state, int idx) => KopiLuaLua.lua_settop(state, idx);
+    internal static void lua_getglobal(KopiLuaLua.lua_State state, string name) =>
+        KopiLuaLua.lua_getglobal(state, new KopiLuaLua.CharPtr(name));
 
-    // ---- 加载与执行 ----
-    [DllImport(Dll, CallingConvention = Cdecl, CharSet = CharSet.Ansi,
-        BestFitMapping = false, ThrowOnUnmappableChar = true)]
-    internal static extern int luaL_loadstring(IntPtr L, [MarshalAs(UnmanagedType.LPStr)] string s);
-
-    [DllImport(Dll, CallingConvention = Cdecl)]
-    internal static extern int lua_pcall(IntPtr L, int nargs, int nresults, int errfunc);
-
-    // ---- 栈与全局 ----
-    [DllImport(Dll, CallingConvention = Cdecl)]
-    internal static extern void lua_settop(IntPtr L, int idx);
-
-    /// <summary>
-    /// Lua 5.1 的 `LUA_GLOBALSINDEX`（lua.h 里的宏常量）。
-    /// </summary>
-    internal const int LuaGlobalsIndex = -10002;
-
-    /// <summary>
-    /// 取全局表里的字段。
-    /// </summary>
-    /// <remarks>
-    /// 【为什么不用 lua_getglobal】它在 Lua 5.1 的 lua.h 里是**宏**
-    ///   （`#define lua_getglobal(L,s) lua_getfield(L, LUA_GLOBALSINDEX, s)`），
-    ///   LuaJIT 的 DLL 里**没有这个导出符号** ⇒ DllImport 会抛 EntryPointNotFound。
-    ///   所以这里直接用 `lua_getfield` + `LUA_GLOBALSINDEX`。
-    /// </remarks>
-    [DllImport(Dll, CallingConvention = Cdecl, CharSet = CharSet.Ansi,
-        BestFitMapping = false, ThrowOnUnmappableChar = true)]
-    internal static extern int lua_getfield(IntPtr L, int idx,
-        [MarshalAs(UnmanagedType.LPStr)] string name);
-
-    [DllImport(Dll, CallingConvention = Cdecl)]
-    internal static extern IntPtr lua_tolstring(IntPtr L, int idx, out UIntPtr len);
-
-    /// <summary>把栈顶的字符串取成 C# 字符串（不是字符串 ⇒ null）。</summary>
-    internal static string ToStringAndPop(IntPtr L, int idx = -1)
+    internal static string ToStringAndPop(KopiLuaLua.lua_State state, int idx = -1)
     {
-        var p = lua_tolstring(L, idx, out var len);
-        if (p == IntPtr.Zero)
+        var pointer = KopiLuaLua.lua_tolstring(state, idx, out _);
+        if (pointer == null)
         {
             return null;
         }
-        // LuaJIT 的字符串是字节序列；本工具的文本全为 UTF-8。
-        var bytes = new byte[(int)len];
-        Marshal.Copy(p, bytes, 0, bytes.Length);
-        return System.Text.Encoding.UTF8.GetString(bytes);
+
+        var value = pointer.ToString();
+        value = new UTF8Encoding(false, true).GetString(Encoding.Latin1.GetBytes(value));
+        KopiLuaLua.lua_settop(state, idx - 1);
+        return value;
     }
 }

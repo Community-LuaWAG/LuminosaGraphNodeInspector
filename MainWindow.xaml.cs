@@ -11,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using LuminosaGraphNodeInspector.Lua;
@@ -22,8 +23,11 @@ namespace LuminosaGraphNodeInspector;
 public partial class MainWindow : Window
 {
     private string _nodePath;
-    private string _rootPath;
-    private string _scanRoot;     // null = 整个 <root>/Luminosa
+    private string _nodeModule;
+    private string _luminosaRoot;
+    private string _scanRoot;     // null = 自动查找邻近的 Project / Projects
+    private string _pendingOpenPath;
+    private bool _scanInProgress;
 
     public MainWindow()
     {
@@ -37,7 +41,7 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "选择 Lumi.node（文件名必须是 node.lua）",
+            Title = "选择结点契约 node.lua",
             Filter = "node.lua|node.lua|Lua 文件 (*.lua)|*.lua|所有文件 (*.*)|*.*",
             CheckFileExists = true,
         };
@@ -50,22 +54,22 @@ public partial class MainWindow : Window
         if (!string.Equals(Path.GetFileName(path), "node.lua", StringComparison.OrdinalIgnoreCase))
         {
             MessageBox.Show(this,
-                "选中的文件不叫 node.lua。\n\n请选择 Luminosa/Lumi/node.lua。",
+                "选中的文件不叫 node.lua。",
                 "绑定的不是 node.lua", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
-        var root = DeriveProjectRoot(path);
-        if (root == null)
+        if (!ProjectScan.TryResolveNode(path, out var luminosaRoot, out var nodeModule))
         {
             MessageBox.Show(this,
-                "无法从路径反推项目根。\n\n约定：<项目根>/Luminosa/Lumi/node.lua",
+                "无法从路径反推出 Luminosa 目录和模块名。\n\n结点契约文件必须位于名为 Luminosa 的目录中。",
                 "路径不符约定", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
         _nodePath = path;
-        _rootPath = root;
+        _nodeModule = nodeModule;
+        _luminosaRoot = luminosaRoot;
         _scanRoot = null;
         SetBindingText(path);
         ScanRootButton.IsEnabled = true;
@@ -76,7 +80,7 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFolderDialog
         {
-            Title = "选择要扫描的目录（默认整个 Luminosa）",
+            Title = "选择要扫描的项目脚本目录（默认自动查找 Project / Projects）",
         };
         if (dialog.ShowDialog(this) != true)
         {
@@ -95,6 +99,12 @@ public partial class MainWindow : Window
     /// </summary>
     public void OpenProject(string nodeLuaPath)
     {
+        if (_scanInProgress)
+        {
+            _pendingOpenPath = nodeLuaPath;
+            return;
+        }
+
         try
         {
             var path = Path.GetFullPath(nodeLuaPath);
@@ -103,15 +113,15 @@ public partial class MainWindow : Window
                 StatusText.Text = "--open 的文件不叫 node.lua：" + path;
                 return;
             }
-            var root = DeriveProjectRoot(path);
-            if (root == null)
+            if (!ProjectScan.TryResolveNode(path, out var luminosaRoot, out var nodeModule))
             {
                 StatusText.Text = "--open 的路径不符约定：" + path;
                 return;
             }
 
             _nodePath = path;
-            _rootPath = root;
+            _nodeModule = nodeModule;
+            _luminosaRoot = luminosaRoot;
             _scanRoot = null;
             SetBindingText(path);
             ScanRootButton.IsEnabled = true;
@@ -126,32 +136,49 @@ public partial class MainWindow : Window
     // -------------------------------------------------------------------------
     //  扫描（子进程）
     // -------------------------------------------------------------------------
-    private void DoScan()
+    private async void DoScan()
     {
-        if (_nodePath == null)
+        if (_nodePath == null || _scanInProgress)
         {
             return;
         }
 
+        _scanInProgress = true;
         RescanButton.IsEnabled = false;
         BindButton.IsEnabled = false;
+        ScanRootButton.IsEnabled = false;
         StatusText.Text = "扫描中…";
         try
         {
-            var outcome = ScanRunner.Run(_rootPath, _nodePath);
+            var luminosaRoot = _luminosaRoot;
+            var nodePath = _nodePath;
+            var nodeModule = _nodeModule;
+            var scanRoot = _scanRoot;
+            var outcome = await Task.Run(() =>
+                ScanRunner.Run(luminosaRoot, nodePath, nodeModule, scanRoot));
             ApplyOutcome(outcome);
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "扫描失败：" + ex.Message;
         }
         finally
         {
+            _scanInProgress = false;
             BindButton.IsEnabled = true;
             RescanButton.IsEnabled = true;
+            ScanRootButton.IsEnabled = true;
+            var pendingPath = _pendingOpenPath;
+            _pendingOpenPath = null;
+            if (pendingPath != null)
+            {
+                OpenProject(pendingPath);
+            }
         }
     }
 
     private void ApplyOutcome(ScanOutcome outcome)
     {
-        ResetLayers();
-
         if (!outcome.Started || outcome.Json == null)
         {
             // 失败 ⇒ 保留旧界面，只报原因（设计文档 §6.6.3）
@@ -175,17 +202,25 @@ public partial class MainWindow : Window
         {
             var r = doc.RootElement;
 
+            var graphOk = r.TryGetProperty("ok", out var okElement) &&
+                          okElement.ValueKind == JsonValueKind.True;
+
             // ---- 绑定是否成功 ----
             var nodeModule = r.TryGetProperty("node_module", out var nm) && nm.ValueKind == JsonValueKind.True;
             if (!nodeModule)
             {
                 var err = r.TryGetProperty("error", out var e) ? e.GetString() : "（没有错误信息）";
-                StatusText.Text = "绑定失败：" + err;
+                var toolError = r.TryGetProperty("tool_error", out var toolErrorElement) &&
+                                toolErrorElement.ValueKind == JsonValueKind.True;
+                var title = toolError ? "扫描失败" : "绑定失败";
+                StatusText.Text = title + "：" + err;
                 FailuresCountText.Text = "未进入扫描";
-                MessageBox.Show(this, "绑定失败：\n" + err, "绑定失败",
+                MessageBox.Show(this, title + "：\n" + err, title,
                     MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
+
+            ResetLayers();
 
             // ---- 层状态 ----
             if (r.TryGetProperty("layers", out var layers) && layers.ValueKind == JsonValueKind.Array)
@@ -197,7 +232,8 @@ public partial class MainWindow : Window
                     var files = layer.TryGetProperty("files", out var f) ? f.GetInt32() : 0;
                     var loaded = layer.TryGetProperty("loaded", out var l) ? l.GetInt32() : 0;
                     var failed = layer.TryGetProperty("failed", out var fd) ? fd.GetInt32() : 0;
-                    SetLayer(textFor(name), name, present, files, loaded, failed);
+                    var message = layer.TryGetProperty("message", out var mp) ? mp.GetString() : null;
+                    SetLayer(textFor(name), name, present, files, loaded, failed, message);
                 }
             }
 
@@ -227,27 +263,21 @@ public partial class MainWindow : Window
             FailuresList.ItemsSource = failures;
             FailuresCountText.Text = failures.Count == 0 ? "无" : (failures.Count + " 个");
 
-            StatusText.Text = $"扫描完成（退出码 {outcome.ExitCode}）：{nodes} 结点 ／ {edges} 边" +
-                              (outcome.TimedOut ? "　⚠️ 超时" : "");
+            var partial = !graphOk && failures.Count > 0;
+            var scopeError = r.TryGetProperty("scope_error", out var scopeElement) &&
+                             scopeElement.ValueKind == JsonValueKind.String
+                ? scopeElement.GetString()
+                : null;
+            StatusText.Text = (partial ? "扫描部分完成" : graphOk ? "扫描完成" : "扫描发现契约错误") +
+                              (string.IsNullOrEmpty(scopeError) ? "" : "：" + scopeError) +
+                              $"（退出码 {outcome.ExitCode}）：{nodes} 结点 ／ {edges} 边" +
+                              (outcome.TimedOut ? "　超时" : "");
         }
     }
 
     // -------------------------------------------------------------------------
     //  工具函数
     // -------------------------------------------------------------------------
-
-    private static string DeriveProjectRoot(string nodePath)
-    {
-        var lumiDir = Path.GetDirectoryName(nodePath);                       // …/Lumi
-        var luminosaDir = lumiDir == null ? null : Path.GetDirectoryName(lumiDir);
-        if (luminosaDir == null ||
-            !string.Equals(Path.GetFileName(luminosaDir), "Luminosa",
-                           StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-        return Path.GetDirectoryName(luminosaDir);
-    }
 
     private static string textFor(string layerName) => layerName switch
     {
@@ -264,7 +294,8 @@ public partial class MainWindow : Window
     /// 【为什么用文字 + 颜色，而不是 ✅/⚠️/⬜/❌】实测：WPF 默认字体对这几个埃莫吉
     ///   字形覆盖不全，会渲染成方框。文字状态表意更稳，且对 CJK 字体友好。
     /// </summary>
-    private void SetLayer(string tag, string name, bool present, int files, int loaded, int failed)
+    private void SetLayer(string tag, string name, bool present, int files, int loaded, int failed,
+                          string message)
     {
         TextBlock target = tag switch
         {
@@ -276,9 +307,23 @@ public partial class MainWindow : Window
         };
         if (target == null) { return; }
 
+        if (!string.IsNullOrEmpty(message))
+        {
+            target.Text = name.PadRight(8) + message;
+            target.Foreground = System.Windows.Media.Brushes.DarkOrange;
+            return;
+        }
+
         if (!present)
         {
             target.Text = name.PadRight(8) + "缺失";
+            target.Foreground = System.Windows.Media.Brushes.Gray;
+            return;
+        }
+
+        if (files == 0)
+        {
+            target.Text = name.PadRight(8) + "未发现结点声明";
             target.Foreground = System.Windows.Media.Brushes.Gray;
             return;
         }

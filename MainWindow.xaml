@@ -9,7 +9,7 @@
         <Border DockPanel.Dock="Top" Padding="8" Background="#F0F0F0"
                 BorderBrush="#CCCCCC" BorderThickness="0,0,0,1">
             <StackPanel Orientation="Horizontal">
-                <Button x:Name="BindButton" Content="绑定 Lumi.node"
+                <Button x:Name="BindButton" Content="绑定 node.lua"
                         Padding="10,4" Margin="0,0,8,0" Click="OnBindNode" />
                 <Button x:Name="ScanRootButton" Content="选择扫描目录"
                         Padding="10,4" Margin="0,0,8,0" Click="OnPickScanRoot"
@@ -19,7 +19,7 @@
                         IsEnabled="False" />
                 <!-- 路径可能很长：限宽 + 省略号；完整路径放进 ToolTip（绑定后由代码设） -->
                 <TextBlock x:Name="BindingText" VerticalAlignment="Center"
-                           Foreground="#666666" Text="未绑定 Lumi.node"
+                           Foreground="#666666" Text="未绑定 node.lua"
                            MaxWidth="420" TextTrimming="CharacterEllipsis" />
             </StackPanel>
         </Border>

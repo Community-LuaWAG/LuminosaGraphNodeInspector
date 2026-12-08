@@ -8,9 +8,7 @@
 //     · Lua 段错误不会带走 UI
 //     · 每次扫描天然是干净状态（正好就是"重新扫描"要的语义）
 //
-//  【输出文件放哪】放**本程序自己的目录**（`<exe dir>/scan.json`）。
-//    不放 %TEMP%：本环境的子进程对工作区外没有写权限（实测被拒），
-//    而且"扫描产物在自己目录"本来也更好找。
+//  【输出文件放哪】每次使用独立临时文件，避免安装目录只读和旧结果串用。
 // =============================================================================
 
 using System;
@@ -32,7 +30,8 @@ internal static class ScanRunner
 {
     internal const int DefaultTimeoutMs = 8000;
 
-    internal static ScanOutcome Run(string projectRoot, string nodeLua,
+    internal static ScanOutcome Run(string luminosaRoot, string nodeLua, string nodeModule,
+                                    string scanRoot = null,
                                     int timeoutMs = DefaultTimeoutMs)
     {
         var outcome = new ScanOutcome();
@@ -44,71 +43,105 @@ internal static class ScanRunner
             return outcome;
         }
 
-        var outPath = Path.Combine(AppContext.BaseDirectory, "scan.json");
+        var outPath = Path.Combine(Path.GetTempPath(),
+            "LuminosaGraphNodeInspector-" + Guid.NewGuid().ToString("N") + ".json");
+        var cleanupOutput = true;
+
         try
         {
-            if (File.Exists(outPath)) { File.Delete(outPath); }
-        }
-        catch
-        {
-            // 删不掉也无妨：子进程会覆盖
-        }
-
-        var psi = new ProcessStartInfo
-        {
-            FileName = exe,
-            Arguments = "--run --node \"" + nodeLua + "\" --root \"" + projectRoot +
-                        "\" --out \"" + outPath + "\"",
-            WorkingDirectory = AppContext.BaseDirectory,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-
-        Process proc;
-        try
-        {
-            proc = Process.Start(psi);
-        }
-        catch (Exception ex)
-        {
-            outcome.Error = "启动子进程失败：" + ex.Message;
-            return outcome;
-        }
-        if (proc == null)
-        {
-            outcome.Error = "启动子进程失败（Process.Start 返回 null）";
-            return outcome;
-        }
-
-        outcome.Started = true;
-        using (proc)
-        {
-            if (!proc.WaitForExit(timeoutMs))
+            var psi = new ProcessStartInfo
             {
-                try { proc.Kill(true); } catch { /* 已被杀 */ }
-                outcome.TimedOut = true;
-                outcome.Error = $"扫描超时（{timeoutMs} ms），已中止";
+                FileName = exe,
+                WorkingDirectory = AppContext.BaseDirectory,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            psi.ArgumentList.Add("--run");
+            psi.ArgumentList.Add("--node");
+            psi.ArgumentList.Add(nodeLua);
+            psi.ArgumentList.Add("--module");
+            psi.ArgumentList.Add(nodeModule);
+            psi.ArgumentList.Add("--luminosa");
+            psi.ArgumentList.Add(luminosaRoot);
+            if (!string.IsNullOrWhiteSpace(scanRoot))
+            {
+                psi.ArgumentList.Add("--scan-root");
+                psi.ArgumentList.Add(scanRoot);
+            }
+            psi.ArgumentList.Add("--out");
+            psi.ArgumentList.Add(outPath);
+
+            Process proc;
+            try
+            {
+                proc = Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                outcome.Error = "启动子进程失败：" + ex.Message;
                 return outcome;
             }
-            outcome.ExitCode = proc.ExitCode;
-        }
-
-        try
-        {
-            if (File.Exists(outPath))
+            if (proc == null)
             {
-                outcome.Json = File.ReadAllText(outPath);
+                outcome.Error = "启动子进程失败（Process.Start 返回 null）";
+                return outcome;
             }
-            else
-            {
-                outcome.Error = "子进程没有产出 scan.json";
-            }
-        }
-        catch (Exception ex)
-        {
-            outcome.Error = "读 scan.json 失败：" + ex.Message;
-        }
 
-        return outcome;
+            outcome.Started = true;
+            using (proc)
+            {
+                if (!proc.WaitForExit(timeoutMs))
+                {
+                    outcome.TimedOut = true;
+                    try
+                    {
+                        proc.Kill(true);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // The child exited between the timeout check and Kill.
+                    }
+                    catch (Exception ex)
+                    {
+                        cleanupOutput = false;
+                        outcome.Error = "扫描超时，且无法中止子进程：" + ex.Message;
+                        return outcome;
+                    }
+                    proc.WaitForExit();
+                    outcome.Error = $"扫描超时（{timeoutMs} ms），已中止";
+                    return outcome;
+                }
+                outcome.ExitCode = proc.ExitCode;
+            }
+
+            try
+            {
+                if (File.Exists(outPath))
+                {
+                    outcome.Json = File.ReadAllText(outPath);
+                }
+                else
+                {
+                    outcome.Error = "子进程没有产出 scan.json";
+                }
+            }
+            catch (Exception ex)
+            {
+                outcome.Error = "读 scan.json 失败：" + ex.Message;
+            }
+
+            return outcome;
+        }
+        finally
+        {
+            try
+            {
+                if (cleanupOutput && File.Exists(outPath)) { File.Delete(outPath); }
+            }
+            catch
+            {
+                // Cleanup failure does not change the scan result.
+            }
+        }
     }
 }

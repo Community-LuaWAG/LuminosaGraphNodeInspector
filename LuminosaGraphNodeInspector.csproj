@@ -39,11 +39,7 @@
   <ItemGroup>
     <!-- Lua 侧自举脚本：嵌入资源（见 Lua/Bootstrap.cs） -->
     <EmbeddedResource Include="Scripts\bootstrap.lua" />
-    <!-- 自带的 LuaJIT：vendored 一份，随产物复制（不读引擎目录） -->
-    <None Include="third_party\lua51.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>lua51.dll</Link>
-    </None>
+    <PackageReference Include="KopiLua" Version="1.0.6752.15716" />
   </ItemGroup>
 
 </Project>

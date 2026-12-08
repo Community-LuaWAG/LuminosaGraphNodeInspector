@@ -1,5 +1,5 @@
 -- 测试固定件（fixture）：Nosa 层的结点定义
-local node = require("Lumi.node").node
+local node = require("Lumi.Basic.node").node
 
 node{
     id = "menu",
