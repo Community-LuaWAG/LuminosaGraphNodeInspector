@@ -1,0 +1,69 @@
+<Window x:Class="LuminosaGraphNodeInspector.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="LuminosaGraphNodeInspector" Height="720" Width="1080"
+        WindowStartupLocation="CenterScreen">
+    <DockPanel>
+
+        <!-- 顶部工具条 -->
+        <Border DockPanel.Dock="Top" Padding="8" Background="#F0F0F0"
+                BorderBrush="#CCCCCC" BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal">
+                <Button x:Name="BindButton" Content="绑定 Lumi.node"
+                        Padding="10,4" Margin="0,0,8,0" Click="OnBindNode" />
+                <Button x:Name="ScanRootButton" Content="选择扫描目录"
+                        Padding="10,4" Margin="0,0,8,0" Click="OnPickScanRoot"
+                        IsEnabled="False" />
+                <Button x:Name="RescanButton" Content="重新扫描"
+                        Padding="10,4" Margin="0,0,16,0" Click="OnRescan"
+                        IsEnabled="False" />
+                <!-- 路径可能很长：限宽 + 省略号；完整路径放进 ToolTip（绑定后由代码设） -->
+                <TextBlock x:Name="BindingText" VerticalAlignment="Center"
+                           Foreground="#666666" Text="未绑定 Lumi.node"
+                           MaxWidth="420" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </Border>
+
+        <!-- 底部状态栏 -->
+        <Border DockPanel.Dock="Bottom" Padding="8,4" Background="#F7F7F7"
+                BorderBrush="#CCCCCC" BorderThickness="0,1,0,0">
+            <TextBlock x:Name="StatusText" Text="就绪（阶段 2：绑定 + 按层序扫描）" />
+        </Border>
+
+        <!-- 左侧：层状态面板（设计文档 §6.4.5） -->
+        <Border DockPanel.Dock="Left" Width="330" Padding="8"
+                BorderBrush="#CCCCCC" BorderThickness="0,0,1,0">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="层状态" FontWeight="Bold"
+                           Margin="0,0,0,8" />
+
+                <StackPanel DockPanel.Dock="Top">
+                    <TextBlock x:Name="LayerWagLib" Text="WagLib   未扫描" Margin="0,2" />
+                    <TextBlock x:Name="LayerLumi" Text="Lumi     未扫描" Margin="0,2" />
+                    <TextBlock x:Name="LayerNosa" Text="Nosa     未扫描" Margin="0,2" />
+                    <TextBlock x:Name="LayerProject" Text="Project  未扫描" Margin="0,2" />
+
+                    <Separator Margin="0,12" />
+                    <TextBlock Text="统计" FontWeight="Bold" Margin="0,0,0,6" />
+                    <TextBlock x:Name="SummaryText" Text="结点 0 ／ 边 0 ／ 动态 0" />
+
+                    <Separator Margin="0,12" />
+                    <TextBlock Text="加载失败" FontWeight="Bold" Margin="0,0,0,6" />
+                    <TextBlock x:Name="FailuresCountText" Text="无" Foreground="#666666" />
+                </StackPanel>
+
+                <ListBox x:Name="FailuresList" Margin="0,6,0,0"
+                         FontFamily="Consolas" FontSize="11"
+                         ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+            </DockPanel>
+        </Border>
+
+        <!-- 中间：图的占位 -->
+        <Grid Background="#FAFAFA">
+            <TextBlock Text="（阶段 3 之后这里画结点图）"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="#AAAAAA" />
+        </Grid>
+
+    </DockPanel>
+</Window>

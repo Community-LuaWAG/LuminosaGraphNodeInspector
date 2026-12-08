@@ -1,0 +1,25 @@
+# Build outputs
+# 本项目把 Debug / Release 产物放在 debug/bin 和 release/bin。
+debug/bin/
+release/bin/
+bin/
+obj/
+publish/
+app.publish/
+
+# IDE / editor user state
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Build and run logs
+*.log
+
+# OS metadata
+Thumbs.db
+desktop.ini
+.DS_Store

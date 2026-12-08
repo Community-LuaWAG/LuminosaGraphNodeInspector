@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- ===================================================================== -->
+  <!--  LuminosaGraphNodeInspector.csproj                                     -->
+  <!--                                                                       -->
+  <!--  独立的 WPF 程序（不是引擎、不是控制台的插件）。                        -->
+  <!--  产物落在**本项目的** debug/bin 或 release/bin（见下方 OutputPath）。   -->
+  <!--                                                                       -->
+  <!--  【为什么不用默认的 bin/Debug】作者要求：debug（或 release）/bin/ ——    -->
+  <!--    这样"哪个配置的产物"在路径里一眼可见，也不与引擎的 bin/Tools/ 混。   -->
+  <!-- ===================================================================== -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>LuminosaGraphNodeInspector</RootNamespace>
+    <AssemblyName>LuminosaGraphNodeInspector</AssemblyName>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- 不做"自动生成 Main"：App.xaml 已经是 ApplicationDefinition -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 关掉"隐式包含"，避免和显式 ItemGroup 重复 -->
+    <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
+    <!-- 不要在产物路径里再插一层 net8.0-windows：只要 debug/bin 或 release/bin -->
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+  </PropertyGroup>
+
+  <!-- 产物路径：debug/bin 或 release/bin（小写，与作者约定一致） -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <OutputPath>debug\bin\</OutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <OutputPath>release\bin\</OutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Lua 侧自举脚本：嵌入资源（见 Lua/Bootstrap.cs） -->
+    <EmbeddedResource Include="Scripts\bootstrap.lua" />
+    <!-- 自带的 LuaJIT：vendored 一份，随产物复制（不读引擎目录） -->
+    <None Include="third_party\lua51.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>lua51.dll</Link>
+    </None>
+  </ItemGroup>
+
+</Project>
