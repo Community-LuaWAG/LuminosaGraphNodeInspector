@@ -21,18 +21,36 @@
                     <Button x:Name="RescanButton" Content="重新扫描"
                             Padding="10,4" Margin="0,0,8,0" Click="OnRescan"
                             IsEnabled="False" />
+                    <Button x:Name="CancelButton" Content="取消"
+                            Padding="10,4" Margin="0,0,8,0" Click="OnCancelScan"
+                            IsEnabled="False" />
                     <Button x:Name="FitButton" Content="适配视图"
-                            Padding="10,4" Margin="0,0,16,0" Click="OnFitGraph" />
+                            Padding="10,4" Margin="0,0,8,0" Click="OnFitGraph" />
+                    <TextBox x:Name="SearchBox" Width="155" Margin="0,0,8,0"
+                             VerticalContentAlignment="Center"
+                             ToolTip="搜索 id / kind / cluster"
+                             TextChanged="OnFilterChanged" />
+                    <ComboBox x:Name="KindFilter" Width="105" Margin="0,0,12,0"
+                              VerticalContentAlignment="Center"
+                              SelectionChanged="OnFilterChanged">
+                        <ComboBoxItem Content="全部类型" IsSelected="True" />
+                    </ComboBox>
                     <TextBlock x:Name="BindingText" VerticalAlignment="Center"
                                Text="未绑定 node.lua"
-                               MaxWidth="420" TextTrimming="CharacterEllipsis" />
+                               MaxWidth="260" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
             </DockPanel>
         </Border>
 
         <Border x:Name="StatusBar" DockPanel.Dock="Bottom" Padding="8,4"
                 BorderThickness="0,1,0,0">
-            <TextBlock x:Name="StatusText" Text="就绪：绑定 node.lua 后扫描" />
+            <DockPanel>
+                <ProgressBar x:Name="ScanProgress" DockPanel.Dock="Right"
+                             Width="130" Height="6" Margin="12,0,0,0"
+                             IsIndeterminate="True" Visibility="Collapsed"
+                             VerticalAlignment="Center" />
+                <TextBlock x:Name="StatusText" Text="就绪：绑定 node.lua 后扫描" />
+            </DockPanel>
         </Border>
 
         <Border x:Name="SideBar" DockPanel.Dock="Left" Width="310" Padding="8"
@@ -78,22 +96,34 @@
 
             <Border x:Name="DetailBar" Grid.Column="1" Padding="12"
                     BorderThickness="1,0,0,0">
-                <StackPanel>
-                    <TextBlock Text="结点" FontWeight="Bold" Margin="0,0,0,8" />
-                    <TextBlock x:Name="SelectedIdText" Text="未选中" FontSize="16"
-                               TextWrapping="Wrap" />
-                    <TextBlock x:Name="SelectedMetaText" Margin="0,6,0,0"
-                               TextWrapping="Wrap" />
-                    <TextBlock x:Name="SelectedSourceText" Margin="0,10,0,0"
-                               TextWrapping="Wrap" />
-                    <Button x:Name="OpenSourceButton" Content="打开源码"
-                            Margin="0,10,0,0" Padding="10,5"
-                            IsEnabled="False" Click="OnOpenSelectedSource" />
-                    <Separator Margin="0,14" />
-                    <TextBlock Text="提示" FontWeight="Bold" Margin="0,0,0,6" />
-                    <TextBlock Text="双击结点打开只读源码预览；滚轮缩放；拖空白平移。"
-                               TextWrapping="Wrap" />
-                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="结点" FontWeight="Bold" Margin="0,0,0,8" />
+                        <TextBlock x:Name="SelectedIdText" Text="未选中" FontSize="16"
+                                   TextWrapping="Wrap" />
+                        <TextBlock x:Name="SelectedMetaText" Margin="0,6,0,0"
+                                   TextWrapping="Wrap" />
+                        <TextBlock x:Name="DuplicateText" Margin="0,8,0,0"
+                                   TextWrapping="Wrap" />
+                        <TextBlock x:Name="SelectedSourceText" Margin="0,10,0,0"
+                                   TextWrapping="Wrap" />
+                        <Button x:Name="OpenSourceButton" Content="打开源码"
+                                Margin="0,10,0,0" Padding="10,5"
+                                IsEnabled="False" Click="OnOpenSelectedSource" />
+
+                        <Separator Margin="0,14" />
+                        <TextBlock Text="出边" FontWeight="Bold" Margin="0,0,0,6" />
+                        <TextBlock x:Name="EdgesCountText" Text="0 条" />
+                        <ListBox x:Name="EdgesList" Margin="0,6,0,0" Height="150"
+                                 FontFamily="Consolas" FontSize="11"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+
+                        <Separator Margin="0,14" />
+                        <TextBlock Text="提示" FontWeight="Bold" Margin="0,0,0,6" />
+                        <TextBlock Text="双击结点打开只读源码预览；滚轮缩放；拖空白平移；搜索与类型过滤只影响显示。"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </ScrollViewer>
             </Border>
         </Grid>
 

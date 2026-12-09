@@ -14,6 +14,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
 
 namespace LuminosaGraphNodeInspector.Scan;
 
@@ -21,6 +22,7 @@ internal sealed class ScanOutcome
 {
     public bool Started;
     public bool TimedOut;
+    public bool Cancelled;
     public int ExitCode = -1;
     public string Json;      // 原始 JSON（可能为 null）
     public string Error;     // 工具层面的错误（不是图错误）
@@ -32,7 +34,8 @@ internal static class ScanRunner
 
     internal static ScanOutcome Run(string luminosaRoot, string nodeLua, string nodeModule,
                                     string scanRoot = null,
-                                    int timeoutMs = DefaultTimeoutMs)
+                                    int timeoutMs = DefaultTimeoutMs,
+                                    CancellationToken cancellationToken = default)
     {
         var outcome = new ScanOutcome();
 
@@ -90,26 +93,25 @@ internal static class ScanRunner
             outcome.Started = true;
             using (proc)
             {
-                if (!proc.WaitForExit(timeoutMs))
+                var deadline = Environment.TickCount64 + timeoutMs;
+                while (!proc.WaitForExit(200))
                 {
-                    outcome.TimedOut = true;
-                    try
+                    if (cancellationToken.IsCancellationRequested)
                     {
-                        proc.Kill(true);
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        // The child exited between the timeout check and Kill.
-                    }
-                    catch (Exception ex)
-                    {
-                        cleanupOutput = false;
-                        outcome.Error = "扫描超时，且无法中止子进程：" + ex.Message;
+                        outcome.Cancelled = true;
+                        TryKill(proc, ref cleanupOutput, outcome);
+                        proc.WaitForExit();
+                        outcome.Error = "扫描已取消";
                         return outcome;
                     }
-                    proc.WaitForExit();
-                    outcome.Error = $"扫描超时（{timeoutMs} ms），已中止";
-                    return outcome;
+                    if (Environment.TickCount64 >= deadline)
+                    {
+                        outcome.TimedOut = true;
+                        TryKill(proc, ref cleanupOutput, outcome);
+                        proc.WaitForExit();
+                        outcome.Error = $"扫描超时（{timeoutMs} ms），已中止";
+                        return outcome;
+                    }
                 }
                 outcome.ExitCode = proc.ExitCode;
             }
@@ -142,6 +144,23 @@ internal static class ScanRunner
             {
                 // Cleanup failure does not change the scan result.
             }
+        }
+    }
+
+    private static void TryKill(Process proc, ref bool cleanupOutput, ScanOutcome outcome)
+    {
+        try
+        {
+            proc.Kill(true);
+        }
+        catch (InvalidOperationException)
+        {
+            // The child exited between the check and Kill.
+        }
+        catch (Exception ex)
+        {
+            cleanupOutput = false;
+            outcome.Error = "无法中止子进程：" + ex.Message;
         }
     }
 }

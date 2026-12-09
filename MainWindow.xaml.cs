@@ -10,7 +10,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -34,6 +36,7 @@ public partial class MainWindow : Window
     private string _scanRoot;     // null = 自动查找邻近的 Project / Projects
     private string _pendingOpenPath;
     private bool _scanInProgress;
+    private CancellationTokenSource _scanCts;
     private GraphDocument _document;
     private NodeRecord _selectedNode;
     private readonly Dictionary<string, LayerState> _layerStates = new(StringComparer.Ordinal);
@@ -63,6 +66,33 @@ public partial class MainWindow : Window
         Graph.FitToView();
     }
 
+    private void OnFilterChanged(object sender, EventArgs e)
+    {
+        if (Graph == null) return;
+        var kind = (KindFilter.SelectedItem as ComboBoxItem)?.Content as string;
+        Graph.SetFilter(SearchBox.Text, kind);
+    }
+
+    private void PopulateKinds(GraphDocument document)
+    {
+        KindFilter.Items.Clear();
+        KindFilter.Items.Add(new ComboBoxItem { Content = "全部类型", IsSelected = true });
+        var kinds = new List<string>();
+        foreach (var node in document.Nodes)
+        {
+            if (!string.IsNullOrWhiteSpace(node.Kind) && !kinds.Contains(node.Kind))
+            {
+                kinds.Add(node.Kind);
+            }
+        }
+        kinds.Sort(StringComparer.OrdinalIgnoreCase);
+        foreach (var kind in kinds)
+        {
+            KindFilter.Items.Add(new ComboBoxItem { Content = kind });
+        }
+        KindFilter.SelectedIndex = 0;
+    }
+
     private void OnNodeSelected(NodeRecord node)
     {
         _selectedNode = node;
@@ -70,7 +100,10 @@ public partial class MainWindow : Window
         {
             SelectedIdText.Text = "未选中";
             SelectedMetaText.Text = "";
+            DuplicateText.Text = "";
             SelectedSourceText.Text = "";
+            EdgesCountText.Text = "0 条";
+            EdgesList.ItemsSource = null;
             OpenSourceButton.IsEnabled = false;
             return;
         }
@@ -85,10 +118,48 @@ public partial class MainWindow : Window
 
         SelectedMetaText.Text = (node.Subtitle ?? "") +
                                 (flags.Count > 0 ? "\n" + string.Join(" · ", flags) : "");
+
+        var sameId = _document?.Nodes.Where(n => n.Id == node.Id).ToList() ?? new List<NodeRecord>();
+        if (sameId.Count > 1)
+        {
+            var lines = new List<string> { "同名结点：" };
+            foreach (var duplicate in sameId)
+            {
+                var where = duplicate.Source != null && duplicate.Source.IsKnown
+                    ? duplicate.Source.File + ":" + duplicate.Source.Line
+                    : "无源码位置";
+                lines.Add("• " + where);
+            }
+            DuplicateText.Text = string.Join("\n", lines);
+        }
+        else
+        {
+            DuplicateText.Text = "";
+        }
+
         SelectedSourceText.Text = node.Source != null && node.Source.IsKnown
             ? $"源码：{node.Source.File}:{node.Source.Line}"
             : "源码：无位置";
         OpenSourceButton.IsEnabled = node.Source != null && node.Source.IsKnown;
+
+        var edges = new List<string>();
+        foreach (var edge in node.Edges)
+        {
+            if (edge.Dynamic)
+            {
+                edges.Add("→ 动态边（运行时决定）");
+            }
+            else if (edge.MissingTarget)
+            {
+                edges.Add("→ " + (edge.ToId ?? "?") + "（目标缺失）");
+            }
+            else
+            {
+                edges.Add("→ " + edge.ToId);
+            }
+        }
+        EdgesList.ItemsSource = edges;
+        EdgesCountText.Text = edges.Count + " 条";
     }
 
     private void OnNodeActivated(NodeRecord node)
@@ -168,6 +239,12 @@ public partial class MainWindow : Window
 
     private void OnRescan(object sender, RoutedEventArgs e) => DoScan();
 
+    private void OnCancelScan(object sender, RoutedEventArgs e)
+    {
+        _scanCts?.Cancel();
+        StatusText.Text = "正在取消扫描…";
+    }
+
     /// <summary>
     /// 外部入口（`--open`）：直接绑定给定的 node.lua 并扫描一次。
     /// 校验规则与手动点按钮**完全相同**（同一条路径，不搞第二套）。
@@ -219,9 +296,13 @@ public partial class MainWindow : Window
         }
 
         _scanInProgress = true;
+        _scanCts = new CancellationTokenSource();
+        var token = _scanCts.Token;
         RescanButton.IsEnabled = false;
         BindButton.IsEnabled = false;
         ScanRootButton.IsEnabled = false;
+        CancelButton.IsEnabled = true;
+        ScanProgress.Visibility = Visibility.Visible;
         StatusText.Text = "扫描中…";
         try
         {
@@ -230,7 +311,8 @@ public partial class MainWindow : Window
             var nodeModule = _nodeModule;
             var scanRoot = _scanRoot;
             var outcome = await Task.Run(() =>
-                ScanRunner.Run(luminosaRoot, nodePath, nodeModule, scanRoot));
+                ScanRunner.Run(luminosaRoot, nodePath, nodeModule, scanRoot,
+                    ScanRunner.DefaultTimeoutMs, token));
             ApplyOutcome(outcome);
         }
         catch (Exception ex)
@@ -240,6 +322,10 @@ public partial class MainWindow : Window
         finally
         {
             _scanInProgress = false;
+            _scanCts?.Dispose();
+            _scanCts = null;
+            ScanProgress.Visibility = Visibility.Collapsed;
+            CancelButton.IsEnabled = false;
             BindButton.IsEnabled = true;
             RescanButton.IsEnabled = true;
             ScanRootButton.IsEnabled = true;
@@ -254,6 +340,12 @@ public partial class MainWindow : Window
 
     private void ApplyOutcome(ScanOutcome outcome)
     {
+        if (outcome.Cancelled)
+        {
+            StatusText.Text = "扫描已取消（保留上一次结果）";
+            return;
+        }
+
         if (!outcome.Started || outcome.Json == null)
         {
             // 失败 ⇒ 保留旧界面，只报原因（设计文档 §6.6.3）
@@ -346,7 +438,10 @@ public partial class MainWindow : Window
             WarningsCountText.Text = document.Warnings.Count == 0
                 ? "无"
                 : (document.Warnings.Count + " 个");
+            PopulateKinds(document);
+            SearchBox.Text = "";
             Graph.SetDocument(document);
+            Graph.SetFilter("", null);
             OnNodeSelected(null);
 
             var warningText = document.Warnings.Count == 0
@@ -383,23 +478,31 @@ public partial class MainWindow : Window
         BindingText.Foreground = p.TextMuted;
         SummaryText.Foreground = p.TextPrimary;
         FailuresCountText.Foreground = p.TextMuted;
+        WarningsCountText.Foreground = p.TextMuted;
         SelectedIdText.Foreground = p.TextPrimary;
         SelectedMetaText.Foreground = p.TextMuted;
         SelectedSourceText.Foreground = p.TextMuted;
 
-        foreach (var button in new[] { BindButton, ScanRootButton, RescanButton, FitButton, ThemeButton, OpenSourceButton })
+        foreach (var button in new[] { BindButton, ScanRootButton, RescanButton, CancelButton, FitButton, ThemeButton, OpenSourceButton })
         {
             button.Background = p.PanelBackground;
             button.Foreground = p.TextPrimary;
             button.BorderBrush = p.PanelBorder;
         }
 
-        foreach (var list in new[] { FailuresList, WarningsList })
+        foreach (var list in new[] { FailuresList, WarningsList, EdgesList })
         {
             list.Background = p.GraphBackground;
             list.Foreground = p.TextPrimary;
             list.BorderBrush = p.PanelBorder;
         }
+
+        SearchBox.Background = p.GraphBackground;
+        SearchBox.Foreground = p.TextPrimary;
+        SearchBox.BorderBrush = p.PanelBorder;
+        KindFilter.Background = p.GraphBackground;
+        KindFilter.Foreground = p.TextPrimary;
+        KindFilter.BorderBrush = p.PanelBorder;
 
         Graph.ApplyTheme();
         RenderLayerStates();

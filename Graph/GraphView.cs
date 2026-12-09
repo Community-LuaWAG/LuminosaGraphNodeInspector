@@ -22,6 +22,11 @@ public sealed class GraphView : FrameworkElement
     private GraphDocument _document;
     private readonly Dictionary<NodeRecord, Rect> _rects = new();
     private readonly Dictionary<string, NodeRecord> _byId = new(StringComparer.Ordinal);
+    private HashSet<NodeRecord> _visible = new();
+    private HashSet<NodeRecord> _neighbors = new();
+    private string _query = "";
+    private string _kindFilter;
+    private bool _fitVisible;
     private NodeRecord _selected;
     private double _zoom = 1.0;
     private Point _pan = new(0, 0);
@@ -48,9 +53,12 @@ public sealed class GraphView : FrameworkElement
         _selected = null;
         _rects.Clear();
         _byId.Clear();
+        _visible.Clear();
+        _neighbors.Clear();
         _zoom = 1.0;
         _pan = new Point(0, 0);
         _needsFit = true;
+        _fitVisible = false;
 
         if (document != null)
         {
@@ -59,15 +67,94 @@ public sealed class GraphView : FrameworkElement
                 if (!_byId.ContainsKey(node.Id)) _byId[node.Id] = node;
             }
             Layout(document);
+            RebuildVisibility();
         }
 
         InvalidateVisual();
     }
 
+    public void SetFilter(string query, string kind)
+    {
+        _query = query ?? "";
+        _kindFilter = string.IsNullOrWhiteSpace(kind) || kind == "全部类型" ? null : kind;
+        RebuildVisibility();
+        if (_selected != null && !_visible.Contains(_selected))
+        {
+            _selected = null;
+            NodeSelected?.Invoke(null);
+        }
+        RebuildNeighbors();
+        _needsFit = true;
+        _fitVisible = _visible.Count > 0;
+        InvalidateVisual();
+    }
+
     public void SelectNode(NodeRecord node)
     {
-        _selected = node;
+        SetSelection(node, notify: false);
         InvalidateVisual();
+    }
+
+    private void SetSelection(NodeRecord node, bool notify)
+    {
+        _selected = node;
+        RebuildNeighbors();
+        if (notify) NodeSelected?.Invoke(node);
+        InvalidateVisual();
+    }
+
+    private void RebuildVisibility()
+    {
+        _visible = new HashSet<NodeRecord>();
+        if (_document == null) return;
+        foreach (var node in _document.Nodes)
+        {
+            if (Matches(node)) _visible.Add(node);
+        }
+    }
+
+    private bool Matches(NodeRecord node)
+    {
+        if (!string.IsNullOrEmpty(_kindFilter) &&
+            !string.Equals(node.Kind ?? "", _kindFilter, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(_query)) return true;
+        var q = _query.Trim();
+        return Contains(node.Id, q) || Contains(node.Kind, q) || Contains(node.Cluster, q);
+    }
+
+    private static bool Contains(string value, string query) =>
+        !string.IsNullOrEmpty(value) &&
+        value.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+
+    private void RebuildNeighbors()
+    {
+        _neighbors.Clear();
+        if (_document == null || _selected == null) return;
+
+        _neighbors.Add(_selected);
+        foreach (var edge in _selected.Edges)
+        {
+            if (!edge.Dynamic && !edge.MissingTarget &&
+                _byId.TryGetValue(edge.ToId, out var target))
+            {
+                _neighbors.Add(target);
+            }
+        }
+        foreach (var node in _document.Nodes)
+        {
+            if (ReferenceEquals(node, _selected)) continue;
+            foreach (var edge in node.Edges)
+            {
+                if (!edge.Dynamic && !edge.MissingTarget && edge.ToId == _selected.Id)
+                {
+                    _neighbors.Add(node);
+                    break;
+                }
+            }
+        }
     }
 
     public void ApplyTheme()
@@ -163,8 +250,15 @@ public sealed class GraphView : FrameworkElement
             return;
         }
 
+        if (_visible.Count == 0)
+        {
+            DrawCenteredText(dc, "没有匹配的结点", palette.TextMuted, 18);
+            return;
+        }
+
         foreach (var node in _document.Nodes)
         {
+            if (!_visible.Contains(node)) continue;
             foreach (var edge in node.Edges)
             {
                 DrawEdge(dc, palette, node, edge);
@@ -173,6 +267,7 @@ public sealed class GraphView : FrameworkElement
 
         foreach (var node in _document.Nodes)
         {
+            if (!_visible.Contains(node)) continue;
             if (_rects.TryGetValue(node, out var world))
             {
                 DrawNode(dc, palette, node, world);
@@ -189,6 +284,7 @@ public sealed class GraphView : FrameworkElement
     public void FitToView()
     {
         _needsFit = true;
+        _fitVisible = false;
         InvalidateVisual();
     }
 
@@ -202,9 +298,11 @@ public sealed class GraphView : FrameworkElement
 
         _needsFit = false;
         var bounds = Rect.Empty;
-        foreach (var r in _rects.Values)
+        var useVisible = _fitVisible && _visible.Count > 0;
+        foreach (var pair in _rects)
         {
-            bounds.Union(r);
+            if (useVisible && !_visible.Contains(pair.Key)) continue;
+            bounds.Union(pair.Value);
         }
         if (bounds.IsEmpty) return;
 
@@ -234,10 +332,11 @@ public sealed class GraphView : FrameworkElement
 
     private void DrawEdge(DrawingContext dc, ThemePalette palette, NodeRecord from, EdgeRecord edge)
     {
-        if (!_rects.TryGetValue(from, out var fromRect)) return;
+        if (!_visible.Contains(from) || !_rects.TryGetValue(from, out var fromRect)) return;
 
         var start = ToScreen(new Point(fromRect.Right, fromRect.Top + fromRect.Height / 2));
         Point end;
+        NodeRecord target = null;
         var missing = edge.MissingTarget || edge.Dynamic;
         var color = edge.MissingTarget ? palette.EdgeMissing :
                     edge.Dynamic ? palette.EdgeDynamic : palette.Edge;
@@ -246,17 +345,27 @@ public sealed class GraphView : FrameworkElement
         {
             end = new Point(start.X + 70 * _zoom, start.Y);
         }
-        else if (edge.Dynamic || !_byId.TryGetValue(edge.ToId, out var target) ||
-                 !_rects.TryGetValue(target, out var targetRect))
+        else if (edge.Dynamic || !_byId.TryGetValue(edge.ToId, out target) ||
+                 target == null || !_rects.TryGetValue(target, out var targetRect))
         {
             end = new Point(start.X + 70 * _zoom, start.Y);
         }
         else
         {
+            if (!_visible.Contains(target)) return;
             end = ToScreen(new Point(targetRect.Left, targetRect.Top + targetRect.Height / 2));
         }
 
-        var pen = new Pen(color, (missing ? 1.4 : 1.2) * _zoom)
+        var incident = _selected != null &&
+                       (ReferenceEquals(from, _selected) || ReferenceEquals(target, _selected));
+        if (_selected != null && incident)
+        {
+            color = palette.Selected;
+        }
+        var dim = _selected != null && !incident;
+        if (dim) dc.PushOpacity(0.18);
+
+        var pen = new Pen(color, ((missing ? 1.4 : 1.2) + (incident ? 0.8 : 0)) * _zoom)
         {
             DashStyle = edge.Dynamic || edge.MissingTarget
                 ? new DashStyle(new double[] { 5, 4 }, 0)
@@ -264,6 +373,8 @@ public sealed class GraphView : FrameworkElement
         };
         dc.DrawLine(pen, start, end);
         DrawArrow(dc, color, start, end, _zoom);
+
+        if (dim) dc.Pop();
     }
 
     private static void DrawArrow(DrawingContext dc, Brush brush, Point start, Point end, double zoom)
@@ -294,11 +405,16 @@ public sealed class GraphView : FrameworkElement
 
     private void DrawNode(DrawingContext dc, ThemePalette palette, NodeRecord node, Rect world)
     {
-        var rect = ToScreen(world);
         var selected = ReferenceEquals(node, _selected);
+        var neighbor = _selected != null && _neighbors.Contains(node);
+        var dim = _selected != null && !neighbor;
+        if (dim) dc.PushOpacity(0.28);
+
+        var rect = ToScreen(world);
         var border = selected ? palette.Selected :
+                     neighbor ? palette.Accent :
                      node.Duplicate ? palette.Duplicate : palette.NodeBorder;
-        var pen = new Pen(border, selected ? 2.6 : 1.2);
+        var pen = new Pen(border, selected ? 2.6 : (neighbor ? 1.8 : 1.2));
         dc.DrawRoundedRectangle(palette.NodeFill, pen, rect, 6, 6);
 
         if (node.Entry)
@@ -330,6 +446,8 @@ public sealed class GraphView : FrameworkElement
             var warn = Text("missing target", 9, FontWeights.Normal, palette.Error);
             dc.DrawText(warn, new Point(rect.Left + 12, rect.Bottom - 15));
         }
+
+        if (dim) dc.Pop();
     }
 
     private FormattedText Text(string text, double size, FontWeight weight, Brush brush)
@@ -364,6 +482,7 @@ public sealed class GraphView : FrameworkElement
         for (var i = _document.Nodes.Count - 1; i >= 0; --i)
         {
             var node = _document.Nodes[i];
+            if (!_visible.Contains(node)) continue;
             if (_rects.TryGetValue(node, out var world) && ToScreen(world).Contains(point))
             {
                 return node;
@@ -394,9 +513,7 @@ public sealed class GraphView : FrameworkElement
             var activated = HitTestNode(pos);
             if (activated != null)
             {
-                _selected = activated;
-                NodeSelected?.Invoke(activated);
-                InvalidateVisual();
+                SetSelection(activated, notify: true);
                 NodeActivated?.Invoke(activated);
                 e.Handled = true;
                 return;
@@ -406,9 +523,7 @@ public sealed class GraphView : FrameworkElement
         var hit = HitTestNode(pos);
         if (hit != null)
         {
-            _selected = hit;
-            NodeSelected?.Invoke(hit);
-            InvalidateVisual();
+            SetSelection(hit, notify: true);
             e.Handled = true;
             return;
         }
