@@ -57,6 +57,7 @@ public partial class MainWindow : Window
         // Restore before subscribing; ApplyTheme is called explicitly once.
         ThemeService.Apply(AppSettings.LoadTheme());
         ThemeService.ThemeChanged += ApplyTheme;
+        SourceInitialized += (_, _) => WindowTheme.Apply(this, ThemeService.Mode);
         ApplyTheme();
     }
 
@@ -569,6 +570,7 @@ public partial class MainWindow : Window
     private void ApplyTheme()
     {
         var p = ThemeService.Palette;
+        WindowTheme.Apply(this, ThemeService.Mode);
         RootDock.Background = p.AppBackground;
         TopBar.Background = p.PanelBackground;
         TopBar.BorderBrush = p.PanelBorder;

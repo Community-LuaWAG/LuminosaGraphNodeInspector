@@ -40,15 +40,28 @@ internal sealed class SourcePreviewWindow : Window
         var headerPanel = new DockPanel();
         header.Child = headerPanel;
 
-        var close = new Button
+        var copyPath = new Button
         {
-            Content = "关闭",
+            Content = "复制路径",
             Padding = new Thickness(12, 3, 12, 3),
             Margin = new Thickness(8, 0, 0, 0),
+            IsEnabled = !string.IsNullOrEmpty(_resolvedPath),
+            ToolTip = "只复制文件路径；可直接粘贴到资源管理器地址栏",
         };
-        close.Click += (_, _) => Close();
-        DockPanel.SetDock(close, Dock.Right);
-        headerPanel.Children.Add(close);
+        copyPath.Click += (_, _) =>
+        {
+            if (string.IsNullOrEmpty(_resolvedPath)) return;
+            try
+            {
+                Clipboard.SetText(_resolvedPath);
+            }
+            catch
+            {
+                // Clipboard may be locked by another process.
+            }
+        };
+        DockPanel.SetDock(copyPath, Dock.Right);
+        headerPanel.Children.Add(copyPath);
 
         var pathText = new TextBlock
         {
@@ -72,6 +85,7 @@ internal sealed class SourcePreviewWindow : Window
         root.Children.Add(_text);
 
         ThemeService.ThemeChanged += ApplyTheme;
+        SourceInitialized += (_, _) => WindowTheme.Apply(this, ThemeService.Mode);
         Closed += (_, _) => ThemeService.ThemeChanged -= ApplyTheme;
 
         ApplyTheme();
@@ -211,6 +225,7 @@ internal sealed class SourcePreviewWindow : Window
         var p = ThemeService.Palette;
         Background = p.AppBackground;
         Foreground = p.TextPrimary;
+        WindowTheme.Apply(this, ThemeService.Mode);
 
         if (_targetParagraph != null)
         {
