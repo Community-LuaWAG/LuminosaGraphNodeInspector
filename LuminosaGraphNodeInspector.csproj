@@ -43,6 +43,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The test project lives below this directory; keep it out of the app. -->
+    <Compile Remove="tests\**\*.cs" />
     <!-- Lua 侧自举脚本：嵌入资源（见 Lua/Bootstrap.cs） -->
     <EmbeddedResource Include="Scripts\bootstrap.lua" />
     <PackageReference Include="KopiLua" Version="1.0.6752.15716" />

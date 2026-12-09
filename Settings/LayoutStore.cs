@@ -21,6 +21,8 @@ internal static class LayoutStore
         return Path.Combine(DirectoryPath, Convert.ToHexString(bytes).ToLowerInvariant() + ".json");
     }
 
+    internal static string PathForTests(string nodeLua) => FilePath(nodeLua);
+
     internal static IReadOnlyDictionary<string, Point> Load(string nodeLua)
     {
         try
