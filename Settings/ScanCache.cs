@@ -11,10 +11,7 @@ internal static class ScanCache
 {
     private const int CacheVersion = 3;
 
-    private static string DirectoryPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "LuminosaGraphNodeInspector",
-        "cache");
+    private static string DirectoryPath => AppPaths.Combine("cache");
 
     internal static bool TryLoad(string nodeLua, string nodeModule, string luminosaRoot,
                                  IReadOnlyList<LayerPlan> layers, out string json)

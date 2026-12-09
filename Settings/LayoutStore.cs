@@ -10,10 +10,7 @@ namespace LuminosaGraphNodeInspector.Settings;
 
 internal static class LayoutStore
 {
-    private static string DirectoryPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "LuminosaGraphNodeInspector",
-        "layouts");
+    private static string DirectoryPath => AppPaths.Combine("layouts");
 
     private static string FilePath(string nodeLua)
     {

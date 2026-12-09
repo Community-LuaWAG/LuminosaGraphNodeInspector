@@ -7,10 +7,7 @@ namespace LuminosaGraphNodeInspector.Settings;
 
 internal static class AppSettings
 {
-    private static string FilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "LuminosaGraphNodeInspector",
-        "settings.json");
+    private static string FilePath => AppPaths.Combine("settings.json");
 
     internal static ThemeMode LoadTheme()
     {
