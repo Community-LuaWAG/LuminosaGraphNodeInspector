@@ -28,7 +28,7 @@ internal sealed class ScanOutcome
 
 internal static class ScanRunner
 {
-    internal const int DefaultTimeoutMs = 8000;
+    internal const int DefaultTimeoutMs = 60000;
 
     internal static ScanOutcome Run(string luminosaRoot, string nodeLua, string nodeModule,
                                     string scanRoot = null,

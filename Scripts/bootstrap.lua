@@ -123,7 +123,26 @@ local function bind_node(path, module_name)
     -- contract or adding fields to user-visible specs.
     local original_node = M.node
     M.node = function(spec)
-        local info = debug_lib and debug_lib.getinfo(2, "Sl")
+        -- Node declarations can live in tail calls (story.lua -> helper ->
+        -- node()); level 2 alone then says "=(tail call)". Walk outward until
+        -- a real source frame is found.
+        local info = nil
+        if debug_lib then
+            for level = 2, 20 do
+                local candidate = debug_lib.getinfo(level, "Sl")
+                if candidate == nil then break end
+                if candidate.what ~= "tail call" and
+                   candidate.what ~= "C" and
+                   candidate.source ~= nil and
+                   candidate.source ~= "" and
+                   candidate.source:sub(1, 1) == "@" and
+                   (candidate.currentline or 0) > 0 then
+                    info = candidate
+                    break
+                end
+            end
+        end
+
         local n = original_node(spec)
         if info then
             local file = info.source or ""
