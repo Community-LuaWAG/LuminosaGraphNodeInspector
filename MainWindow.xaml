@@ -19,8 +19,10 @@
                             Padding="10,4" Margin="0,0,8,0" Click="OnPickScanRoot"
                             IsEnabled="False" />
                     <Button x:Name="RescanButton" Content="重新扫描"
-                            Padding="10,4" Margin="0,0,16,0" Click="OnRescan"
+                            Padding="10,4" Margin="0,0,8,0" Click="OnRescan"
                             IsEnabled="False" />
+                    <Button x:Name="FitButton" Content="适配视图"
+                            Padding="10,4" Margin="0,0,16,0" Click="OnFitGraph" />
                     <TextBlock x:Name="BindingText" VerticalAlignment="Center"
                                Text="未绑定 node.lua"
                                MaxWidth="420" TextTrimming="CharacterEllipsis" />

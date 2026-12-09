@@ -28,6 +28,7 @@ public sealed class GraphView : FrameworkElement
     private bool _panning;
     private Point _panStart;
     private Point _panOrigin;
+    private bool _needsFit;
 
     public GraphView()
     {
@@ -49,6 +50,7 @@ public sealed class GraphView : FrameworkElement
         _byId.Clear();
         _zoom = 1.0;
         _pan = new Point(0, 0);
+        _needsFit = true;
 
         if (document != null)
         {
@@ -79,30 +81,46 @@ public sealed class GraphView : FrameworkElement
 
         foreach (var node in document.Nodes)
         {
-            layers[node] = node.Entry ? 0 : 0;
+            layers[node] = 0;
         }
 
-        // Longest-path layering, with a cap for cycles. This is deliberately
-        // simple: the graph is a readable topology, not a Graphviz replacement.
-        for (var pass = 0; pass < Math.Max(4, document.Nodes.Count * 2); pass++)
+        // Breadth-first layering from entries. Unlike longest-path layering,
+        // a back edge cannot push a whole cycle to an absurd layer and make
+        // the graph unreadable.
+        var queue = new Queue<NodeRecord>();
+        var visited = new HashSet<NodeRecord>();
+        foreach (var entry in document.Nodes.Where(n => n.Entry))
         {
-            var changed = false;
+            visited.Add(entry);
+            queue.Enqueue(entry);
+        }
+        if (queue.Count == 0)
+        {
             foreach (var node in document.Nodes)
             {
-                var next = layers[node];
-                foreach (var edge in node.Edges)
-                {
-                    if (edge.Dynamic || edge.MissingTarget) continue;
-                    if (!_byId.TryGetValue(edge.ToId, out var target)) continue;
-                    var candidate = Math.Min(layers[node] + 1, 24);
-                    if (candidate > layers[target])
-                    {
-                        layers[target] = candidate;
-                        changed = true;
-                    }
-                }
+                visited.Add(node);
+                queue.Enqueue(node);
+                break;
             }
-            if (!changed) break;
+        }
+
+        while (queue.Count > 0)
+        {
+            var node = queue.Dequeue();
+            foreach (var edge in node.Edges)
+            {
+                if (edge.Dynamic || edge.MissingTarget) continue;
+                if (!_byId.TryGetValue(edge.ToId, out var target)) continue;
+                if (!visited.Add(target)) continue;
+                layers[target] = Math.Min(layers[node] + 1, 8);
+                queue.Enqueue(target);
+            }
+        }
+
+        // Unreachable nodes are roots too; keep them in the first layer.
+        foreach (var node in document.Nodes)
+        {
+            if (!layers.ContainsKey(node)) layers[node] = 0;
         }
 
         var byLayer = document.Nodes
@@ -112,7 +130,9 @@ public sealed class GraphView : FrameworkElement
         foreach (var group in byLayer)
         {
             var row = 0;
-            foreach (var node in group.OrderBy(n => n.Id, StringComparer.OrdinalIgnoreCase))
+            foreach (var node in group
+                         .OrderByDescending(n => n.Entry)
+                         .ThenBy(n => n.Id, StringComparer.OrdinalIgnoreCase))
             {
                 var x = MarginX + group.Key * LayerGap;
                 var y = MarginY + row * RowGap;
@@ -124,6 +144,8 @@ public sealed class GraphView : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
+        EnsureFit();
+
         var palette = ThemeService.Palette;
         dc.DrawRectangle(palette.GraphBackground, null, new Rect(RenderSize));
 
@@ -156,6 +178,42 @@ public sealed class GraphView : FrameworkElement
                 DrawNode(dc, palette, node, world);
             }
         }
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    {
+        base.OnRenderSizeChanged(sizeInfo);
+        if (_needsFit) InvalidateVisual();
+    }
+
+    public void FitToView()
+    {
+        _needsFit = true;
+        InvalidateVisual();
+    }
+
+    private void EnsureFit()
+    {
+        if (!_needsFit || _document == null || _rects.Count == 0 ||
+            ActualWidth < 20 || ActualHeight < 20)
+        {
+            return;
+        }
+
+        _needsFit = false;
+        var bounds = Rect.Empty;
+        foreach (var r in _rects.Values)
+        {
+            bounds.Union(r);
+        }
+        if (bounds.IsEmpty) return;
+
+        var availableW = Math.Max(100, ActualWidth - 80);
+        var availableH = Math.Max(100, ActualHeight - 80);
+        _zoom = Math.Clamp(Math.Min(availableW / bounds.Width, availableH / bounds.Height), 0.35, 1.15);
+        _pan = new Point(
+            (ActualWidth - bounds.Width * _zoom) / 2 - bounds.X * _zoom,
+            (ActualHeight - bounds.Height * _zoom) / 2 - bounds.Y * _zoom);
     }
 
     private void DrawGrid(DrawingContext dc, ThemePalette palette)
@@ -337,6 +395,7 @@ public sealed class GraphView : FrameworkElement
             if (activated != null)
             {
                 _selected = activated;
+                NodeSelected?.Invoke(activated);
                 InvalidateVisual();
                 NodeActivated?.Invoke(activated);
                 e.Handled = true;

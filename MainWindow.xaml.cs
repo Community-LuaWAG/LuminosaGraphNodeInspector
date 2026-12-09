@@ -1,5 +1,5 @@
 // =============================================================================
-//  MainWindow.xaml.cs —— 阶段 2：绑定 + 按层序扫描 + 层状态面板（不出图）
+//  MainWindow.xaml.cs —— 绑定 + 按层序扫描 + 拓扑图 + 源码预览 + 主题
 //
 //  流程：
 //    ① 选 node.lua（校验文件名 + 反推项目根）
@@ -35,6 +35,9 @@ public partial class MainWindow : Window
     private bool _scanInProgress;
     private GraphDocument _document;
     private NodeRecord _selectedNode;
+    private readonly Dictionary<string, LayerState> _layerStates = new(StringComparer.Ordinal);
+
+    private sealed record LayerState(bool Present, int Files, int Loaded, int Failed, string Message);
 
     public MainWindow()
     {
@@ -48,6 +51,11 @@ public partial class MainWindow : Window
     private void OnToggleTheme(object sender, RoutedEventArgs e)
     {
         ThemeService.Toggle();
+    }
+
+    private void OnFitGraph(object sender, RoutedEventArgs e)
+    {
+        Graph.FitToView();
     }
 
     private void OnNodeSelected(NodeRecord node)
@@ -370,25 +378,79 @@ public partial class MainWindow : Window
         SelectedMetaText.Foreground = p.TextMuted;
         SelectedSourceText.Foreground = p.TextMuted;
 
-        foreach (var button in new[] { BindButton, ScanRootButton, RescanButton, ThemeButton, OpenSourceButton })
+        foreach (var button in new[] { BindButton, ScanRootButton, RescanButton, FitButton, ThemeButton, OpenSourceButton })
         {
             button.Background = p.PanelBackground;
             button.Foreground = p.TextPrimary;
             button.BorderBrush = p.PanelBorder;
         }
 
+        FailuresList.Background = p.GraphBackground;
+        FailuresList.Foreground = p.TextPrimary;
+        FailuresList.BorderBrush = p.PanelBorder;
+
         Graph.ApplyTheme();
-        ResetLayerColors();
+        RenderLayerStates();
     }
 
-    private void ResetLayerColors()
+    private void RenderLayerStates()
     {
-        var muted = ThemeService.Palette.TextMuted;
-        foreach (var text in new[] { LayerWagLib, LayerLumi, LayerNosa, LayerProject })
+        foreach (var name in new[] { "WagLib", "Lumi", "Nosa", "Project" })
         {
-            text.Foreground = muted;
+            RenderLayer(name);
         }
     }
+
+    private void RenderLayer(string name)
+    {
+        var target = LayerText(name);
+        if (target == null) return;
+
+        var palette = ThemeService.Palette;
+        if (!_layerStates.TryGetValue(name, out var state))
+        {
+            target.Text = name.PadRight(8) + "未扫描";
+            target.Foreground = palette.TextMuted;
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(state.Message))
+        {
+            target.Text = name.PadRight(8) + state.Message;
+            target.Foreground = palette.Warning;
+            return;
+        }
+
+        if (!state.Present)
+        {
+            target.Text = name.PadRight(8) + "缺失";
+            target.Foreground = palette.TextMuted;
+            return;
+        }
+
+        if (state.Files == 0)
+        {
+            target.Text = name.PadRight(8) + "未发现结点声明";
+            target.Foreground = palette.TextMuted;
+            return;
+        }
+
+        var label = state.Failed == 0 ? "全部成功" :
+                    (state.Failed == state.Files ? "全部失败" : "部分失败");
+        target.Text = name.PadRight(8) + label + $"（{state.Files} 文件，失败 {state.Failed}）";
+        target.Foreground = state.Failed == 0
+            ? palette.Accent
+            : (state.Failed == state.Files ? palette.Error : palette.Warning);
+    }
+
+    private TextBlock LayerText(string name) => name switch
+    {
+        "WagLib" => LayerWagLib,
+        "Lumi" => LayerLumi,
+        "Nosa" => LayerNosa,
+        "Project" => LayerProject,
+        _ => null,
+    };
 
     private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
     {
@@ -423,43 +485,8 @@ public partial class MainWindow : Window
     private void SetLayer(string tag, string name, bool present, int files, int loaded, int failed,
                           string message)
     {
-        TextBlock target = tag switch
-        {
-            "WagLib" => LayerWagLib,
-            "Lumi" => LayerLumi,
-            "Nosa" => LayerNosa,
-            "Project" => LayerProject,
-            _ => null,
-        };
-        if (target == null) { return; }
-
-        var palette = ThemeService.Palette;
-        if (!string.IsNullOrEmpty(message))
-        {
-            target.Text = name.PadRight(8) + message;
-            target.Foreground = palette.Warning;
-            return;
-        }
-
-        if (!present)
-        {
-            target.Text = name.PadRight(8) + "缺失";
-            target.Foreground = palette.TextMuted;
-            return;
-        }
-
-        if (files == 0)
-        {
-            target.Text = name.PadRight(8) + "未发现结点声明";
-            target.Foreground = palette.TextMuted;
-            return;
-        }
-
-        var state = failed == 0 ? "全部成功" : (failed == files ? "全部失败" : "部分失败");
-        target.Text = name.PadRight(8) + state + $"（{files} 文件，失败 {failed}）";
-        target.Foreground = failed == 0
-            ? palette.Accent
-            : (failed == files ? palette.Error : palette.Warning);
+        _layerStates[name] = new LayerState(present, files, loaded, failed, message);
+        RenderLayer(name);
     }
 
     /// <summary>绑定行的显示：短路径 + 完整路径进 ToolTip（窗口装不下长路径）。</summary>
@@ -474,6 +501,7 @@ public partial class MainWindow : Window
 
     private void ResetLayers()
     {
+        _layerStates.Clear();
         LayerWagLib.Text = "WagLib   未扫描";
         LayerLumi.Text = "Lumi     未扫描";
         LayerNosa.Text = "Nosa     未扫描";
@@ -481,7 +509,7 @@ public partial class MainWindow : Window
         SummaryText.Text = "结点 0 ／ 边 0 ／ 动态 0";
         FailuresCountText.Text = "无";
         FailuresList.ItemsSource = null;
-        ResetLayerColors();
+        RenderLayerStates();
         _document = null;
         _selectedNode = null;
         OnNodeSelected(null);
