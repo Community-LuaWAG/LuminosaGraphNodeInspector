@@ -497,9 +497,13 @@ public partial class MainWindow : Window
             list.BorderBrush = p.PanelBorder;
         }
 
+        Resources["InspectorTextPrimary"] = p.TextPrimary;
+        Resources["InspectorScrollBackground"] = p.PanelBackground;
+        Resources["InspectorScrollThumb"] = p.TextMuted;
         SearchBox.Background = p.GraphBackground;
         SearchBox.Foreground = p.TextPrimary;
         SearchBox.BorderBrush = p.PanelBorder;
+        SearchBox.CaretBrush = p.TextPrimary;
         KindFilter.Background = p.GraphBackground;
         KindFilter.Foreground = p.TextPrimary;
         KindFilter.BorderBrush = p.PanelBorder;
