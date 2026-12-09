@@ -12,6 +12,7 @@
 
 local cfg = _GNI or {}
 local compile_lua = loadstring
+local clock = os and os.clock
 -- Keep a private reference: source capture needs it, project code must not
 -- get a usable debug library.
 local debug_lib = debug
@@ -195,6 +196,7 @@ local result = {
 }
 
 local ok, err = pcall(function()
+    local scan_started = clock and clock() or 0
     if cfg.node == nil or cfg.node == "" then
         error("node.lua is not bound", 0)
     end
@@ -232,6 +234,7 @@ local ok, err = pcall(function()
             files = 0,
             loaded = 0,
             failed = 0,
+            ms = 0,
         }
         if entry.message ~= nil then
             result.scope_error = result.scope_error and (result.scope_error .. "\n" .. entry.message)
@@ -239,6 +242,7 @@ local ok, err = pcall(function()
         end
         local files = layer.files or {}
         entry.files = #files
+        local layer_started = clock and clock() or 0
         result.summary.declaration_files = result.summary.declaration_files + entry.files
 
         for fi = 1, #files do
@@ -258,6 +262,9 @@ local ok, err = pcall(function()
             end
         end
 
+        if clock then
+            entry.ms = math.floor((clock() - layer_started) * 1000 + 0.5)
+        end
         result.layers[#result.layers + 1] = entry
     end
 
@@ -327,6 +334,9 @@ local ok, err = pcall(function()
     result.summary.warning_files = #result.warnings
     result.empty = #nodes == 0
     result.partial = #result.warnings > 0
+    if clock then
+        result.timings = { total_ms = math.floor((clock() - scan_started) * 1000 + 0.5) }
+    end
     result.ok = #nodes > 0
         and #result.failures == 0
         and #result.duplicates == 0

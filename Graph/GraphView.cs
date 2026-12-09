@@ -22,11 +22,16 @@ public sealed class GraphView : FrameworkElement
     private GraphDocument _document;
     private readonly Dictionary<NodeRecord, Rect> _rects = new();
     private readonly Dictionary<NodeRecord, Point> _manualPositions = new();
+    private readonly Dictionary<NodeRecord, string> _nodeKeys = new();
+    private readonly Stack<Dictionary<NodeRecord, Point>> _layoutUndo = new();
     private readonly Dictionary<string, Rect> _clusterRects = new(StringComparer.Ordinal);
     private readonly HashSet<string> _collapsedClusters = new(StringComparer.Ordinal);
     private readonly Dictionary<string, NodeRecord> _byId = new(StringComparer.Ordinal);
     private HashSet<NodeRecord> _visible = new();
     private HashSet<NodeRecord> _neighbors = new();
+    private readonly HashSet<NodeRecord> _focusSet = new();
+    private bool _focusEnabled;
+    private int _focusDepth = 2;
     private string _query = "";
     private string _kindFilter;
     private bool _fitVisible;
@@ -41,6 +46,7 @@ public sealed class GraphView : FrameworkElement
     private Point _dragStart;
     private Point _dragOrigin;
     private bool _dragMoved;
+    private bool _layoutLocked;
 
     public GraphView()
     {
@@ -52,6 +58,7 @@ public sealed class GraphView : FrameworkElement
     public event Action<NodeRecord> NodeSelected;
     public event Action<NodeRecord> NodeActivated;
     public event Action<string, bool> ClusterStateChanged;
+    public event Action LayoutChanged;
 
     public NodeRecord SelectedNode => _selected;
 
@@ -61,11 +68,14 @@ public sealed class GraphView : FrameworkElement
         _selected = null;
         _rects.Clear();
         _manualPositions.Clear();
+        _nodeKeys.Clear();
+        _layoutUndo.Clear();
         _clusterRects.Clear();
         _collapsedClusters.Clear();
         _byId.Clear();
         _visible.Clear();
         _neighbors.Clear();
+        _focusSet.Clear();
         _dragNode = null;
         _zoom = 1.0;
         _pan = new Point(0, 0);
@@ -78,6 +88,7 @@ public sealed class GraphView : FrameworkElement
             {
                 if (!_byId.ContainsKey(node.Id)) _byId[node.Id] = node;
             }
+            BuildNodeKeys(document);
             Layout(document);
             RebuildVisibility();
             RebuildClusterRects();
@@ -86,8 +97,81 @@ public sealed class GraphView : FrameworkElement
         InvalidateVisual();
     }
 
+    public IReadOnlyDictionary<string, Point> ExportLayout()
+    {
+        var result = new Dictionary<string, Point>(StringComparer.Ordinal);
+        foreach (var pair in _manualPositions)
+        {
+            if (_nodeKeys.TryGetValue(pair.Key, out var key)) result[key] = pair.Value;
+        }
+        return result;
+    }
+
+    public void ApplyLayout(IReadOnlyDictionary<string, Point> saved)
+    {
+        _manualPositions.Clear();
+        if (saved == null || _document == null) return;
+        foreach (var node in _document.Nodes)
+        {
+            if (_nodeKeys.TryGetValue(node, out var key) && saved.TryGetValue(key, out var point))
+            {
+                _manualPositions[node] = point;
+            }
+        }
+        Layout(_document);
+        RebuildClusterRects();
+        _needsFit = true;
+        InvalidateVisual();
+    }
+
+    public bool CanUndoLayout => _layoutUndo.Count > 0;
+
+    public void SetLayoutLocked(bool locked)
+    {
+        _layoutLocked = locked;
+        if (locked)
+        {
+            _dragNode = null;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+        }
+    }
+
+    public void UndoLayout()
+    {
+        if (_layoutUndo.Count == 0) return;
+        var snapshot = _layoutUndo.Pop();
+        _manualPositions.Clear();
+        foreach (var pair in snapshot) _manualPositions[pair.Key] = pair.Value;
+        if (_document != null) Layout(_document);
+        RebuildClusterRects();
+        _needsFit = true;
+        InvalidateVisual();
+        LayoutChanged?.Invoke();
+    }
+
+    private void PushUndo()
+    {
+        _layoutUndo.Push(new Dictionary<NodeRecord, Point>(_manualPositions));
+    }
+
+    private void BuildNodeKeys(GraphDocument document)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var node in document.Nodes)
+        {
+            var source = node.Source != null && node.Source.IsKnown
+                ? node.Source.File + ":" + node.Source.Line
+                : "?";
+            var baseKey = source + "|" + node.Id;
+            counts.TryGetValue(baseKey, out var occurrence);
+            counts[baseKey] = occurrence + 1;
+            _nodeKeys[node] = baseKey + "|" + occurrence;
+        }
+    }
+
     public void ResetLayout()
     {
+        PushUndo();
         _manualPositions.Clear();
         if (_document != null)
         {
@@ -97,6 +181,7 @@ public sealed class GraphView : FrameworkElement
         _needsFit = true;
         _fitVisible = false;
         InvalidateVisual();
+        LayoutChanged?.Invoke();
     }
 
     public void SetClusterCollapsed(string cluster, bool collapsed)
@@ -141,12 +226,78 @@ public sealed class GraphView : FrameworkElement
         InvalidateVisual();
     }
 
+    public void SetFocusEnabled(bool enabled)
+    {
+        _focusEnabled = enabled;
+        RebuildFocus();
+        RebuildVisibility();
+        RebuildClusterRects();
+        _needsFit = true;
+        _fitVisible = _visible.Count > 0;
+        InvalidateVisual();
+    }
+
+    public void SetFocusDepth(int depth)
+    {
+        _focusDepth = Math.Clamp(depth, 1, 4);
+        if (!_focusEnabled) return;
+        RebuildFocus();
+        RebuildVisibility();
+        RebuildClusterRects();
+        _needsFit = true;
+        _fitVisible = _visible.Count > 0;
+        InvalidateVisual();
+    }
+
     private void SetSelection(NodeRecord node, bool notify)
     {
         _selected = node;
         RebuildNeighbors();
+        if (_focusEnabled)
+        {
+            RebuildFocus();
+            RebuildVisibility();
+            RebuildClusterRects();
+            _needsFit = true;
+            _fitVisible = _visible.Count > 0;
+        }
         if (notify) NodeSelected?.Invoke(node);
         InvalidateVisual();
+    }
+
+    private void RebuildFocus()
+    {
+        _focusSet.Clear();
+        if (!_focusEnabled || _selected == null || _document == null) return;
+
+        var queue = new Queue<(NodeRecord Node, int Depth)>();
+        _focusSet.Add(_selected);
+        queue.Enqueue((_selected, 0));
+        while (queue.Count > 0)
+        {
+            var (node, depth) = queue.Dequeue();
+            if (depth >= _focusDepth) continue;
+
+            foreach (var edge in node.Edges)
+            {
+                if (edge.Dynamic || edge.MissingTarget) continue;
+                if (!_byId.TryGetValue(edge.ToId, out var target)) continue;
+                if (_focusSet.Add(target)) queue.Enqueue((target, depth + 1));
+            }
+            foreach (var other in _document.Nodes)
+            {
+                if (ReferenceEquals(other, node)) continue;
+                foreach (var edge in other.Edges)
+                {
+                    if (!edge.Dynamic && !edge.MissingTarget && edge.ToId == node.Id &&
+                        _focusSet.Add(other))
+                    {
+                        queue.Enqueue((other, depth + 1));
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     private void RebuildVisibility()
@@ -155,7 +306,9 @@ public sealed class GraphView : FrameworkElement
         if (_document == null) return;
         foreach (var node in _document.Nodes)
         {
-            if (Matches(node)) _visible.Add(node);
+            if (!Matches(node)) continue;
+            if (_focusEnabled && _focusSet.Count > 0 && !_focusSet.Contains(node)) continue;
+            _visible.Add(node);
         }
     }
 
@@ -208,18 +361,114 @@ public sealed class GraphView : FrameworkElement
         InvalidateVisual();
     }
 
-    private void Layout(GraphDocument document)
+    private Dictionary<NodeRecord, int> ComputeSccLayers(GraphDocument document)
     {
-        var layers = new Dictionary<NodeRecord, int>();
+        var index = 0;
+        var indices = new Dictionary<NodeRecord, int>();
+        var low = new Dictionary<NodeRecord, int>();
+        var stack = new Stack<NodeRecord>();
+        var onStack = new HashSet<NodeRecord>();
+        var components = new List<List<NodeRecord>>();
+
+        void StrongConnect(NodeRecord v)
+        {
+            indices[v] = index;
+            low[v] = index;
+            index++;
+            stack.Push(v);
+            onStack.Add(v);
+
+            foreach (var edge in v.Edges)
+            {
+                if (edge.Dynamic || edge.MissingTarget) continue;
+                if (!_byId.TryGetValue(edge.ToId, out var next) || ReferenceEquals(next, v)) continue;
+                if (!indices.ContainsKey(next))
+                {
+                    StrongConnect(next);
+                    low[v] = Math.Min(low[v], low[next]);
+                }
+                else if (onStack.Contains(next))
+                {
+                    low[v] = Math.Min(low[v], indices[next]);
+                }
+            }
+
+            if (low[v] != indices[v]) return;
+            var component = new List<NodeRecord>();
+            NodeRecord w;
+            do
+            {
+                w = stack.Pop();
+                onStack.Remove(w);
+                component.Add(w);
+            } while (!ReferenceEquals(w, v));
+            components.Add(component);
+        }
 
         foreach (var node in document.Nodes)
         {
-            layers[node] = 0;
+            if (!indices.ContainsKey(node)) StrongConnect(node);
         }
 
-        // Breadth-first layering from entries. Unlike longest-path layering,
-        // a back edge cannot push a whole cycle to an absurd layer and make
-        // the graph unreadable.
+        // A single giant SCC (common when test projects add many back edges)
+        // is better shown as a layered graph than as one vertical column.
+        if (components.Count == 0 || components.Max(c => c.Count) > 12)
+        {
+            return ComputeBfsLayers(document);
+        }
+
+        var componentOf = new Dictionary<NodeRecord, int>();
+        for (var i = 0; i < components.Count; i++)
+        {
+            foreach (var node in components[i]) componentOf[node] = i;
+        }
+
+        var outgoing = new List<HashSet<int>>();
+        var indegree = new int[components.Count];
+        for (var i = 0; i < components.Count; i++) outgoing.Add(new HashSet<int>());
+        foreach (var node in document.Nodes)
+        {
+            var from = componentOf[node];
+            foreach (var edge in node.Edges)
+            {
+                if (edge.Dynamic || edge.MissingTarget) continue;
+                if (!_byId.TryGetValue(edge.ToId, out var target)) continue;
+                var to = componentOf[target];
+                if (to == from) continue;
+                if (outgoing[from].Add(to)) indegree[to]++;
+            }
+        }
+
+        var componentLayer = new int[components.Count];
+        var queue = new Queue<int>();
+        for (var i = 0; i < components.Count; i++)
+        {
+            if (indegree[i] == 0) queue.Enqueue(i);
+        }
+        while (queue.Count > 0)
+        {
+            var from = queue.Dequeue();
+            foreach (var to in outgoing[from])
+            {
+                componentLayer[to] = Math.Max(componentLayer[to],
+                    Math.Min(componentLayer[from] + 1, 12));
+                if (--indegree[to] == 0) queue.Enqueue(to);
+            }
+        }
+
+        var result = new Dictionary<NodeRecord, int>();
+        for (var i = 0; i < components.Count; i++)
+        {
+            foreach (var node in components[i]) result[node] = componentLayer[i];
+        }
+        return result;
+    }
+
+    private Dictionary<NodeRecord, int> ComputeBfsLayers(GraphDocument document)
+    {
+        var layers = new Dictionary<NodeRecord, int>();
+        foreach (var node in document.Nodes) layers[node] = 0;
+
         var queue = new Queue<NodeRecord>();
         var visited = new HashSet<NodeRecord>();
         foreach (var entry in document.Nodes.Where(n => n.Entry))
@@ -227,14 +476,10 @@ public sealed class GraphView : FrameworkElement
             visited.Add(entry);
             queue.Enqueue(entry);
         }
-        if (queue.Count == 0)
+        if (queue.Count == 0 && document.Nodes.Count > 0)
         {
-            foreach (var node in document.Nodes)
-            {
-                visited.Add(node);
-                queue.Enqueue(node);
-                break;
-            }
+            visited.Add(document.Nodes[0]);
+            queue.Enqueue(document.Nodes[0]);
         }
 
         while (queue.Count > 0)
@@ -245,29 +490,79 @@ public sealed class GraphView : FrameworkElement
                 if (edge.Dynamic || edge.MissingTarget) continue;
                 if (!_byId.TryGetValue(edge.ToId, out var target)) continue;
                 if (!visited.Add(target)) continue;
-                layers[target] = Math.Min(layers[node] + 1, 8);
+                layers[target] = Math.Min(layers[node] + 1, 12);
                 queue.Enqueue(target);
             }
         }
+        return layers;
+    }
 
-        // Unreachable nodes are roots too; keep them in the first layer.
+    private void Layout(GraphDocument document)
+    {
+        // Collapse strongly connected components before layering. A cycle is
+        // one visual unit; its members must not be spread over many layers.
+        var layers = ComputeSccLayers(document);
+
+        // Layered layout with one barycenter pass. This is deliberately a
+        // small heuristic, but it removes the worst orderings in dense DAGs.
+        var layerLists = document.Nodes
+            .GroupBy(n => layers[n])
+            .OrderBy(g => g.Key)
+            .Select(g => g
+                .OrderByDescending(n => n.Entry)
+                .ThenBy(n => n.Id, StringComparer.OrdinalIgnoreCase)
+                .ToList())
+            .ToList();
+
+        var predecessors = new Dictionary<NodeRecord, List<NodeRecord>>();
+        foreach (var node in document.Nodes) predecessors[node] = new List<NodeRecord>();
         foreach (var node in document.Nodes)
         {
-            if (!layers.ContainsKey(node)) layers[node] = 0;
+            foreach (var edge in node.Edges)
+            {
+                if (edge.Dynamic || edge.MissingTarget) continue;
+                if (_byId.TryGetValue(edge.ToId, out var target) && !ReferenceEquals(target, node))
+                {
+                    predecessors[target].Add(node);
+                }
+            }
         }
 
-        var byLayer = document.Nodes
-            .GroupBy(n => layers[n])
-            .OrderBy(g => g.Key);
+        for (var pass = 0; pass < 2; pass++)
+        {
+            for (var li = 0; li < layerLists.Count; li++)
+            {
+                var positions = new Dictionary<NodeRecord, int>();
+                for (var i = 0; i < layerLists[li].Count; i++)
+                {
+                    positions[layerLists[li][i]] = i;
+                }
 
-        foreach (var group in byLayer)
+                var ordered = layerLists[li]
+                    .Select((node, index) =>
+                    {
+                        var scores = predecessors[node]
+                            .Where(p => positions.ContainsKey(p))
+                            .Select(p => (double)positions[p])
+                            .ToList();
+                        var score = node.Entry ? -1.0 :
+                            (scores.Count == 0 ? double.MaxValue : scores.Average());
+                        return (Node: node, Score: score, Index: index);
+                    })
+                    .OrderBy(x => x.Score)
+                    .ThenBy(x => x.Index)
+                    .Select(x => x.Node)
+                    .ToList();
+                layerLists[li] = ordered;
+            }
+        }
+
+        for (var li = 0; li < layerLists.Count; li++)
         {
             var row = 0;
-            foreach (var node in group
-                         .OrderByDescending(n => n.Entry)
-                         .ThenBy(n => n.Id, StringComparer.OrdinalIgnoreCase))
+            foreach (var node in layerLists[li])
             {
-                var x = MarginX + group.Key * LayerGap;
+                var x = MarginX + li * LayerGap;
                 var y = MarginY + row * RowGap;
                 if (_manualPositions.TryGetValue(node, out var manual))
                 {
@@ -695,11 +990,14 @@ public sealed class GraphView : FrameworkElement
         if (hit != null)
         {
             SetSelection(hit, notify: true);
-            _dragNode = hit;
-            _dragStart = pos;
-            _dragOrigin = _rects[hit].TopLeft;
-            _dragMoved = false;
-            CaptureMouse();
+            if (!_layoutLocked)
+            {
+                _dragNode = hit;
+                _dragStart = pos;
+                _dragOrigin = _rects[hit].TopLeft;
+                _dragMoved = false;
+                CaptureMouse();
+            }
             e.Handled = true;
             return;
         }
@@ -724,6 +1022,7 @@ public sealed class GraphView : FrameworkElement
             var dx = pos.X - _dragStart.X;
             var dy = pos.Y - _dragStart.Y;
             if (!_dragMoved && Math.Abs(dx) + Math.Abs(dy) < 3) return;
+            if (!_dragMoved) PushUndo();
             _dragMoved = true;
             var world = new Point(
                 _dragOrigin.X + dx / _zoom,
@@ -749,9 +1048,11 @@ public sealed class GraphView : FrameworkElement
         base.OnMouseLeftButtonUp(e);
         if (_dragNode != null)
         {
+            var moved = _dragMoved;
             _dragNode = null;
             _dragMoved = false;
             ReleaseMouseCapture();
+            if (moved) LayoutChanged?.Invoke();
             e.Handled = true;
             return;
         }

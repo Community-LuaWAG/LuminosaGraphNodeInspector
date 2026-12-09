@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,6 +14,8 @@ internal sealed class SourcePreviewWindow : Window
 {
     private readonly RichTextBox _text = new();
     private readonly string _resolvedPath;
+    private Paragraph _targetParagraph;
+    private int _targetLine;
 
     internal SourcePreviewWindow(SourceLocation location, string projectRoot)
     {
@@ -65,6 +68,7 @@ internal sealed class SourcePreviewWindow : Window
         _text.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
         _text.BorderThickness = new Thickness(0);
         _text.Padding = new Thickness(10);
+        _text.ContextMenu = BuildContextMenu();
         root.Children.Add(_text);
 
         ThemeService.ThemeChanged += ApplyTheme;
@@ -112,6 +116,7 @@ internal sealed class SourcePreviewWindow : Window
         }
 
         var target = Math.Clamp(location?.Line ?? 1, 1, Math.Max(1, lines.Length));
+        _targetLine = target;
         Paragraph targetParagraph = null;
 
         for (var i = 0; i < lines.Length; i++)
@@ -131,6 +136,7 @@ internal sealed class SourcePreviewWindow : Window
 
         if (targetParagraph != null)
         {
+            _targetParagraph = targetParagraph;
             targetParagraph.Background = ThemeService.Palette.Selected;
             targetParagraph.Foreground = Brushes.Black;
             Dispatcher.BeginInvoke(new Action(() =>
@@ -147,11 +153,83 @@ internal sealed class SourcePreviewWindow : Window
         }
     }
 
+    private ContextMenu BuildContextMenu()
+    {
+        var menu = new ContextMenu();
+
+        var copy = new MenuItem { Header = "复制路径:行" };
+        copy.Click += (_, _) =>
+        {
+            if (string.IsNullOrEmpty(_resolvedPath)) return;
+            try
+            {
+                Clipboard.SetText(_resolvedPath + ":" + Math.Max(1, _targetLine));
+            }
+            catch
+            {
+                // Clipboard may be locked by another process.
+            }
+        };
+        menu.Items.Add(copy);
+
+        var reveal = new MenuItem { Header = "在资源管理器中显示" };
+        reveal.Click += (_, _) =>
+        {
+            if (string.IsNullOrEmpty(_resolvedPath) || !File.Exists(_resolvedPath)) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe",
+                    "/select,\"" + _resolvedPath + "\"") { UseShellExecute = true });
+            }
+            catch
+            {
+                // Explorer is optional.
+            }
+        };
+        menu.Items.Add(reveal);
+
+        var open = new MenuItem { Header = "用默认编辑器打开" };
+        open.Click += (_, _) =>
+        {
+            if (string.IsNullOrEmpty(_resolvedPath) || !File.Exists(_resolvedPath)) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(_resolvedPath) { UseShellExecute = true });
+            }
+            catch
+            {
+                // No default editor is a valid environment.
+            }
+        };
+        menu.Items.Add(open);
+
+        return menu;
+    }
+
     private void ApplyTheme()
     {
         var p = ThemeService.Palette;
         Background = p.AppBackground;
         Foreground = p.TextPrimary;
+
+        if (_targetParagraph != null)
+        {
+            _targetParagraph.Background = p.Selected;
+            _targetParagraph.Foreground = Brushes.Black;
+        }
+        if (_text.ContextMenu != null)
+        {
+            _text.ContextMenu.Background = p.PanelBackground;
+            _text.ContextMenu.Foreground = p.TextPrimary;
+            foreach (var item in _text.ContextMenu.Items)
+            {
+                if (item is MenuItem menuItem)
+                {
+                    menuItem.Background = p.PanelBackground;
+                    menuItem.Foreground = p.TextPrimary;
+                }
+            }
+        }
 
         if (Content is DockPanel dock)
         {

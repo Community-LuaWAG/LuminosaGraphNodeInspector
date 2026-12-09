@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private bool _scanInProgress;
     private CancellationTokenSource _scanCts;
     private bool _syncingClusters;
+    private bool _layoutLocked;
     private GraphDocument _document;
     private NodeRecord _selectedNode;
     private readonly Dictionary<string, LayerState> _layerStates = new(StringComparer.Ordinal);
@@ -51,6 +52,7 @@ public partial class MainWindow : Window
         Graph.NodeSelected += OnNodeSelected;
         Graph.NodeActivated += OnNodeActivated;
         Graph.ClusterStateChanged += OnClusterStateChanged;
+        Graph.LayoutChanged += OnLayoutChanged;
 
         // Restore before subscribing; ApplyTheme is called explicitly once.
         ThemeService.Apply(AppSettings.LoadTheme());
@@ -72,6 +74,29 @@ public partial class MainWindow : Window
     private void OnResetLayout(object sender, RoutedEventArgs e)
     {
         Graph.ResetLayout();
+        UndoLayoutButton.IsEnabled = Graph.CanUndoLayout;
+    }
+
+    private void OnUndoLayout(object sender, RoutedEventArgs e)
+    {
+        Graph.UndoLayout();
+        UndoLayoutButton.IsEnabled = Graph.CanUndoLayout;
+    }
+
+    private void OnToggleLayoutLock(object sender, RoutedEventArgs e)
+    {
+        _layoutLocked = !_layoutLocked;
+        Graph.SetLayoutLocked(_layoutLocked);
+        LockLayoutButton.Content = _layoutLocked ? "解锁布局" : "锁定布局";
+    }
+
+    private void OnLayoutChanged()
+    {
+        if (!string.IsNullOrEmpty(_nodePath))
+        {
+            LayoutStore.Save(_nodePath, Graph.ExportLayout());
+        }
+        UndoLayoutButton.IsEnabled = Graph.CanUndoLayout;
     }
 
     private void OnClusterStateChanged(string cluster, bool collapsed)
@@ -96,6 +121,14 @@ public partial class MainWindow : Window
         Graph.SetFilter(SearchBox.Text, kind);
         Dispatcher.BeginInvoke(new Action(() => Graph.FitToView()),
             System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void OnFocusChanged(object sender, EventArgs e)
+    {
+        if (Graph == null) return;
+        var depthText = (FocusDepthFilter.SelectedItem as ComboBoxItem)?.Content as string;
+        if (int.TryParse(depthText, out var depth)) Graph.SetFocusDepth(depth);
+        Graph.SetFocusEnabled(FocusCheckBox.IsChecked == true);
     }
 
     private void PopulateKinds(GraphDocument document)
@@ -512,8 +545,10 @@ public partial class MainWindow : Window
             PopulateClusters(document);
             SearchBox.Text = "";
             Graph.SetDocument(document);
+            Graph.ApplyLayout(LayoutStore.Load(_nodePath));
             Graph.SetFilter("", null);
             Graph.SelectNode(null);
+            UndoLayoutButton.IsEnabled = false;
             Dispatcher.BeginInvoke(new Action(() => Graph.FitToView()),
                 System.Windows.Threading.DispatcherPriority.Loaded);
             OnNodeSelected(null);
@@ -526,7 +561,8 @@ public partial class MainWindow : Window
                                document.Partial ? "扫描部分完成" : "扫描发现契约错误") +
                               (string.IsNullOrEmpty(scopeError) ? "" : "：" + scopeError) +
                               $"（退出码 {outcome.ExitCode}）：{nodes} 结点 ／ {edges} 边" +
-                              (outcome.TimedOut ? "　超时" : "");
+                              (outcome.TimedOut ? "　超时" : "") +
+                              $"　扫描耗时 {outcome.ElapsedMs} ms";
         }
     }
 
@@ -557,7 +593,7 @@ public partial class MainWindow : Window
         SelectedMetaText.Foreground = p.TextMuted;
         SelectedSourceText.Foreground = p.TextMuted;
 
-        foreach (var button in new[] { BindButton, ScanRootButton, RescanButton, CancelButton, FitButton, ResetLayoutButton, ThemeButton, OpenSourceButton })
+        foreach (var button in new[] { BindButton, ScanRootButton, RescanButton, CancelButton, FitButton, ResetLayoutButton, UndoLayoutButton, LockLayoutButton, ThemeButton, OpenSourceButton })
         {
             button.Background = p.PanelBackground;
             button.Foreground = p.TextPrimary;
@@ -586,6 +622,10 @@ public partial class MainWindow : Window
         {
             if (child is CheckBox cb) cb.Foreground = p.TextPrimary;
         }
+        FocusCheckBox.Foreground = p.TextPrimary;
+        FocusDepthFilter.Background = p.GraphBackground;
+        FocusDepthFilter.Foreground = p.TextPrimary;
+        FocusDepthFilter.BorderBrush = p.PanelBorder;
 
         Graph.ApplyTheme();
         RenderLayerStates();

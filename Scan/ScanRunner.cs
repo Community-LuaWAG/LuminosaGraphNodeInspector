@@ -24,6 +24,7 @@ internal sealed class ScanOutcome
     public bool TimedOut;
     public bool Cancelled;
     public int ExitCode = -1;
+    public long ElapsedMs;
     public string Json;      // 原始 JSON（可能为 null）
     public string Error;     // 工具层面的错误（不是图错误）
 }
@@ -38,6 +39,7 @@ internal static class ScanRunner
                                     CancellationToken cancellationToken = default)
     {
         var outcome = new ScanOutcome();
+        var stopwatch = Stopwatch.StartNew();
 
         var exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe))
@@ -136,6 +138,7 @@ internal static class ScanRunner
         }
         finally
         {
+            outcome.ElapsedMs = stopwatch.ElapsedMilliseconds;
             try
             {
                 if (cleanupOutput && File.Exists(outPath)) { File.Delete(outPath); }

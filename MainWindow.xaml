@@ -229,16 +229,34 @@
                             Padding="10,4" Margin="0,0,8,0" Click="OnFitGraph" />
                     <Button x:Name="ResetLayoutButton" Content="重置布局"
                             Padding="10,4" Margin="0,0,8,0" Click="OnResetLayout" />
+                    <Button x:Name="UndoLayoutButton" Content="撤销布局"
+                            Padding="10,4" Margin="0,0,8,0" Click="OnUndoLayout"
+                            IsEnabled="False" />
+                    <Button x:Name="LockLayoutButton" Content="锁定布局"
+                            Padding="10,4" Margin="0,0,8,0" Click="OnToggleLayoutLock" />
                     <TextBox x:Name="SearchBox" Width="155" Margin="0,0,8,0"
                              Style="{StaticResource InspectorTextBox}"
                              VerticalContentAlignment="Center"
                              ToolTip="搜索 id / kind / cluster"
                              TextChanged="OnFilterChanged" />
-                    <ComboBox x:Name="KindFilter" Width="105" Margin="0,0,12,0"
+                    <ComboBox x:Name="KindFilter" Width="105" Margin="0,0,8,0"
                               Style="{StaticResource InspectorComboBox}"
                               VerticalContentAlignment="Center"
                               SelectionChanged="OnFilterChanged">
                         <ComboBoxItem Content="全部类型" IsSelected="True" />
+                    </ComboBox>
+                    <CheckBox x:Name="FocusCheckBox" Content="聚焦"
+                              Margin="0,0,6,0" VerticalAlignment="Center"
+                              ToolTip="只显示选中结点的 N 跳邻居"
+                              Checked="OnFocusChanged" Unchecked="OnFocusChanged" />
+                    <ComboBox x:Name="FocusDepthFilter" Width="48" Margin="0,0,12,0"
+                              Style="{StaticResource InspectorComboBox}"
+                              VerticalContentAlignment="Center"
+                              SelectionChanged="OnFocusChanged">
+                        <ComboBoxItem Content="1" />
+                        <ComboBoxItem Content="2" IsSelected="True" />
+                        <ComboBoxItem Content="3" />
+                        <ComboBoxItem Content="4" />
                     </ComboBox>
                     <TextBlock x:Name="BindingText" VerticalAlignment="Center"
                                Text="未绑定 node.lua"
