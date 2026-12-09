@@ -10,6 +10,7 @@
              back to the light Aero chrome in Dark mode. -->
         <Style TargetType="Button">
             <Setter Property="Padding" Value="10,4" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -27,6 +28,7 @@
             <Style.Triggers>
                 <Trigger Property="IsEnabled" Value="False">
                     <Setter Property="Opacity" Value="0.45" />
+                    <Setter Property="Cursor" Value="Arrow" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -247,6 +249,7 @@
                     </ComboBox>
                     <CheckBox x:Name="FocusCheckBox" Content="聚焦"
                               Margin="0,0,6,0" VerticalAlignment="Center"
+                              Cursor="Hand"
                               ToolTip="只显示选中结点的 N 跳邻居"
                               Checked="OnFocusChanged" Unchecked="OnFocusChanged" />
                     <ComboBox x:Name="FocusDepthFilter" Width="48" Margin="0,0,12,0"

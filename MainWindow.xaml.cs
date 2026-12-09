@@ -58,6 +58,7 @@ public partial class MainWindow : Window
         ThemeService.Apply(AppSettings.LoadTheme());
         ThemeService.ThemeChanged += ApplyTheme;
         SourceInitialized += (_, _) => WindowTheme.Apply(this, ThemeService.Mode);
+        Loaded += (_, _) => ApplyTheme();
         ApplyTheme();
     }
 
@@ -175,6 +176,7 @@ public partial class MainWindow : Window
                 Tag = cluster,
                 Margin = new Thickness(0, 2, 0, 2),
                 Foreground = ThemeService.Palette.TextPrimary,
+                Cursor = System.Windows.Input.Cursors.Hand,
             };
             var captured = cluster;
             cb.Checked += (_, _) =>

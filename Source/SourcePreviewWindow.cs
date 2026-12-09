@@ -47,6 +47,7 @@ internal sealed class SourcePreviewWindow : Window
             Padding = new Thickness(12, 3, 12, 3),
             Margin = new Thickness(8, 0, 0, 0),
             IsEnabled = !string.IsNullOrEmpty(_resolvedPath),
+            Cursor = System.Windows.Input.Cursors.Hand,
             ToolTip = "只复制文件路径；可直接粘贴到资源管理器地址栏",
         };
         copyPath.Click += (_, _) =>
