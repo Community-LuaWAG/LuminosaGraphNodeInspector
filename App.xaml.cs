@@ -70,16 +70,24 @@ public partial class App : Application
         MainWindow = window;
         window.Show();
 
-        // 【便利选项】`--open <node.lua>`：启动后直接绑定并扫描一次。
-        //   它不改变默认行为（不带参数就是空白窗口等作者手动选），
-        //   存在的意义是"命令行/脚本能端到端验证 GUI 这条链"。
-        for (var i = 0; i < e.Args.Length - 1; ++i)
+        // 【便利选项】`--open <node.lua> [--scan-root <dir>]`：
+        //   启动后直接绑定并扫描一次。扫描目录可选，便于对独立项目做端到端验证。
+        string openPath = null;
+        string scanRoot = null;
+        for (var i = 0; i < e.Args.Length; ++i)
         {
-            if (e.Args[i] == "--open")
+            if (e.Args[i] == "--open" && i + 1 < e.Args.Length)
             {
-                window.OpenProject(e.Args[i + 1]);
-                break;
+                openPath = e.Args[++i];
             }
+            else if (e.Args[i] == "--scan-root" && i + 1 < e.Args.Length)
+            {
+                scanRoot = e.Args[++i];
+            }
+        }
+        if (openPath != null)
+        {
+            window.OpenProject(openPath, scanRoot);
         }
     }
 }

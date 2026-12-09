@@ -35,6 +35,7 @@ public partial class MainWindow : Window
     private string _luminosaRoot;
     private string _scanRoot;     // null = 自动查找邻近的 Project / Projects
     private string _pendingOpenPath;
+    private string _pendingScanRoot;
     private bool _scanInProgress;
     private CancellationTokenSource _scanCts;
     private GraphDocument _document;
@@ -71,6 +72,8 @@ public partial class MainWindow : Window
         if (Graph == null) return;
         var kind = (KindFilter.SelectedItem as ComboBoxItem)?.Content as string;
         Graph.SetFilter(SearchBox.Text, kind);
+        Dispatcher.BeginInvoke(new Action(() => Graph.FitToView()),
+            System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private void PopulateKinds(GraphDocument document)
@@ -249,11 +252,12 @@ public partial class MainWindow : Window
     /// 外部入口（`--open`）：直接绑定给定的 node.lua 并扫描一次。
     /// 校验规则与手动点按钮**完全相同**（同一条路径，不搞第二套）。
     /// </summary>
-    public void OpenProject(string nodeLuaPath)
+    public void OpenProject(string nodeLuaPath, string scanRoot = null)
     {
         if (_scanInProgress)
         {
             _pendingOpenPath = nodeLuaPath;
+            _pendingScanRoot = scanRoot;
             return;
         }
 
@@ -270,11 +274,16 @@ public partial class MainWindow : Window
                 StatusText.Text = "--open 的路径不符约定：" + path;
                 return;
             }
+            if (!string.IsNullOrWhiteSpace(scanRoot) && !Directory.Exists(scanRoot))
+            {
+                StatusText.Text = "--scan-root 目录不存在：" + scanRoot;
+                return;
+            }
 
             _nodePath = path;
             _nodeModule = nodeModule;
             _luminosaRoot = luminosaRoot;
-            _scanRoot = null;
+            _scanRoot = string.IsNullOrWhiteSpace(scanRoot) ? null : Path.GetFullPath(scanRoot);
             SetBindingText(path);
             ScanRootButton.IsEnabled = true;
             DoScan();
@@ -330,10 +339,12 @@ public partial class MainWindow : Window
             RescanButton.IsEnabled = true;
             ScanRootButton.IsEnabled = true;
             var pendingPath = _pendingOpenPath;
+            var pendingRoot = _pendingScanRoot;
             _pendingOpenPath = null;
+            _pendingScanRoot = null;
             if (pendingPath != null)
             {
-                OpenProject(pendingPath);
+                OpenProject(pendingPath, pendingRoot);
             }
         }
     }
@@ -442,6 +453,9 @@ public partial class MainWindow : Window
             SearchBox.Text = "";
             Graph.SetDocument(document);
             Graph.SetFilter("", null);
+            Graph.SelectNode(null);
+            Dispatcher.BeginInvoke(new Action(() => Graph.FitToView()),
+                System.Windows.Threading.DispatcherPriority.Loaded);
             OnNodeSelected(null);
 
             var warningText = document.Warnings.Count == 0

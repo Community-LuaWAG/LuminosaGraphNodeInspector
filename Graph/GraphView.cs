@@ -284,7 +284,6 @@ public sealed class GraphView : FrameworkElement
     public void FitToView()
     {
         _needsFit = true;
-        _fitVisible = false;
         InvalidateVisual();
     }
 
@@ -308,7 +307,7 @@ public sealed class GraphView : FrameworkElement
 
         var availableW = Math.Max(100, ActualWidth - 80);
         var availableH = Math.Max(100, ActualHeight - 80);
-        _zoom = Math.Clamp(Math.Min(availableW / bounds.Width, availableH / bounds.Height), 0.35, 1.15);
+        _zoom = Math.Clamp(Math.Min(availableW / bounds.Width, availableH / bounds.Height), 0.08, 1.15);
         _pan = new Point(
             (ActualWidth - bounds.Width * _zoom) / 2 - bounds.X * _zoom,
             (ActualHeight - bounds.Height * _zoom) / 2 - bounds.Y * _zoom);
@@ -415,36 +414,40 @@ public sealed class GraphView : FrameworkElement
                      neighbor ? palette.Accent :
                      node.Duplicate ? palette.Duplicate : palette.NodeBorder;
         var pen = new Pen(border, selected ? 2.6 : (neighbor ? 1.8 : 1.2));
-        dc.DrawRoundedRectangle(palette.NodeFill, pen, rect, 6, 6);
+        dc.DrawRoundedRectangle(palette.NodeFill, pen, rect, 6 * _zoom, 6 * _zoom);
 
         if (node.Entry)
         {
             dc.DrawEllipse(palette.Accent, null,
-                new Point(rect.Left + 10, rect.Top + 10), 4, 4);
+                new Point(rect.Left + 10 * _zoom, rect.Top + 10 * _zoom),
+                4 * _zoom, 4 * _zoom);
         }
         if (node.Terminal)
         {
             dc.DrawRectangle(palette.Warning, null,
-                new Rect(rect.Right - 14, rect.Top + 8, 7, 7));
+                new Rect(rect.Right - 14 * _zoom, rect.Top + 8 * _zoom,
+                    7 * _zoom, 7 * _zoom));
         }
 
-        var idText = Text(node.Id, 13, FontWeights.SemiBold, palette.TextPrimary);
-        idText.MaxTextWidth = Math.Max(20, rect.Width - 24);
+        var padX = 12 * _zoom;
+        var padY = 6 * _zoom;
+        var idText = Text(node.Id, 13 * _zoom, FontWeights.SemiBold, palette.TextPrimary);
+        idText.MaxTextWidth = Math.Max(4, rect.Width - 24 * _zoom);
         idText.Trimming = TextTrimming.CharacterEllipsis;
-        dc.DrawText(idText, new Point(rect.Left + 12, rect.Top + 6));
+        dc.DrawText(idText, new Point(rect.Left + padX, rect.Top + padY));
 
-        if (!string.IsNullOrWhiteSpace(node.Subtitle))
+        if (_zoom >= 0.5 && !string.IsNullOrWhiteSpace(node.Subtitle))
         {
-            var sub = Text(node.Subtitle, 10.5, FontWeights.Normal, palette.TextMuted);
-            sub.MaxTextWidth = Math.Max(20, rect.Width - 24);
+            var sub = Text(node.Subtitle, 10.5 * _zoom, FontWeights.Normal, palette.TextMuted);
+            sub.MaxTextWidth = Math.Max(4, rect.Width - 24 * _zoom);
             sub.Trimming = TextTrimming.CharacterEllipsis;
-            dc.DrawText(sub, new Point(rect.Left + 12, rect.Top + 30));
+            dc.DrawText(sub, new Point(rect.Left + padX, rect.Top + 30 * _zoom));
         }
 
-        if (node.HasMissingTarget)
+        if (_zoom >= 0.5 && node.HasMissingTarget)
         {
-            var warn = Text("missing target", 9, FontWeights.Normal, palette.Error);
-            dc.DrawText(warn, new Point(rect.Left + 12, rect.Bottom - 15));
+            var warn = Text("missing target", 9 * _zoom, FontWeights.Normal, palette.Error);
+            dc.DrawText(warn, new Point(rect.Left + padX, rect.Bottom - 15 * _zoom));
         }
 
         if (dim) dc.Pop();
@@ -528,6 +531,10 @@ public sealed class GraphView : FrameworkElement
             return;
         }
 
+        if (_selected != null)
+        {
+            SetSelection(null, notify: true);
+        }
         _panning = true;
         _panStart = pos;
         _panOrigin = _pan;
