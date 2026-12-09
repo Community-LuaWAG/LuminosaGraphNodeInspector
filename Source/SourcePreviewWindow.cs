@@ -16,6 +16,7 @@ internal sealed class SourcePreviewWindow : Window
     private readonly string _resolvedPath;
     private Paragraph _targetParagraph;
     private int _targetLine;
+    private List<LuaLine> _syntaxLines;
 
     internal SourcePreviewWindow(SourceLocation location, string projectRoot)
     {
@@ -118,10 +119,10 @@ internal sealed class SourcePreviewWindow : Window
             return;
         }
 
-        string[] lines;
+        string source;
         try
         {
-            lines = File.ReadAllLines(_resolvedPath);
+            source = File.ReadAllText(_resolvedPath);
         }
         catch (Exception ex)
         {
@@ -129,42 +130,78 @@ internal sealed class SourcePreviewWindow : Window
             return;
         }
 
-        var target = Math.Clamp(location?.Line ?? 1, 1, Math.Max(1, lines.Length));
-        _targetLine = target;
-        Paragraph targetParagraph = null;
+        _syntaxLines = LuaHighlighter.Highlight(source);
+        _targetLine = Math.Clamp(location?.Line ?? 1, 1,
+            Math.Max(1, _syntaxLines.Count));
+        RenderDocument();
+    }
 
-        for (var i = 0; i < lines.Length; i++)
+    private void RenderDocument()
+    {
+        if (_syntaxLines == null) return;
+
+        var p = ThemeService.Palette;
+        var doc = new FlowDocument
+        {
+            PagePadding = new Thickness(0),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 13,
+        };
+        _targetParagraph = null;
+
+        for (var i = 0; i < _syntaxLines.Count; i++)
         {
             var paragraph = new Paragraph
             {
                 Margin = new Thickness(0),
                 Padding = new Thickness(2, 0, 2, 0),
             };
-            paragraph.Inlines.Add(new Run($"{i + 1,5}  {lines[i]}"));
-            if (i + 1 == target)
+            paragraph.Inlines.Add(new Run($"{i + 1,5}  ") { Foreground = p.LineNumber });
+
+            foreach (var token in _syntaxLines[i].Tokens)
             {
-                targetParagraph = paragraph;
+                paragraph.Inlines.Add(new Run(token.Text)
+                {
+                    Foreground = ColorFor(token.Kind, p),
+                });
+            }
+
+            if (i + 1 == _targetLine)
+            {
+                paragraph.Background = p.Selected;
+                _targetParagraph = paragraph;
             }
             doc.Blocks.Add(paragraph);
         }
 
-        if (targetParagraph != null)
+        _text.Document = doc;
+        ScrollToTarget();
+    }
+
+    private static Brush ColorFor(LuaTokenKind kind, ThemePalette p) => kind switch
+    {
+        LuaTokenKind.Keyword => p.SyntaxKeyword,
+        LuaTokenKind.String => p.SyntaxString,
+        LuaTokenKind.Comment => p.SyntaxComment,
+        LuaTokenKind.Number => p.SyntaxNumber,
+        LuaTokenKind.Operator => p.SyntaxOperator,
+        _ => p.TextPrimary,
+    };
+
+    private void ScrollToTarget()
+    {
+        var target = _targetLine;
+        Dispatcher.BeginInvoke(new Action(() =>
         {
-            _targetParagraph = targetParagraph;
-            targetParagraph.Background = ThemeService.Palette.Selected;
-            targetParagraph.Foreground = Brushes.Black;
-            Dispatcher.BeginInvoke(new Action(() =>
+            try
             {
-                try
-                {
-                    _text.ScrollToVerticalOffset(Math.Max(0, (target - 6) * 16.0));
-                }
-                catch
-                {
-                    // 滚动失败不影响阅读。
-                }
-            }), System.Windows.Threading.DispatcherPriority.Loaded);
-        }
+                _text.ScrollToVerticalOffset(Math.Max(0, (target - 6) * 16.0));
+            }
+            catch
+            {
+                // 滚动失败不影响阅读。
+            }
+        }), System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private ContextMenu BuildContextMenu()
@@ -273,5 +310,9 @@ internal sealed class SourcePreviewWindow : Window
 
         _text.Background = p.GraphBackground;
         _text.Foreground = p.TextPrimary;
+        if (_syntaxLines != null)
+        {
+            RenderDocument();
+        }
     }
 }

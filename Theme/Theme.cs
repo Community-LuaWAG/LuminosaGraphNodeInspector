@@ -31,6 +31,13 @@ internal sealed class ThemePalette
     public Brush Error;
     public Brush Warning;
 
+    public Brush SyntaxComment;
+    public Brush SyntaxString;
+    public Brush SyntaxNumber;
+    public Brush SyntaxKeyword;
+    public Brush SyntaxOperator;
+    public Brush LineNumber;
+
     public static ThemePalette Create(ThemeMode mode)
     {
         if (mode == ThemeMode.Dark)
@@ -54,6 +61,12 @@ internal sealed class ThemePalette
                 Duplicate = Brush("#FF6B6B"),
                 Error = Brush("#EF5350"),
                 Warning = Brush("#FFB74D"),
+                SyntaxComment = Brush("#6A9955"),
+                SyntaxString = Brush("#CE9178"),
+                SyntaxNumber = Brush("#B5CEA8"),
+                SyntaxKeyword = Brush("#569CD6"),
+                SyntaxOperator = Brush("#D4D4D4"),
+                LineNumber = Brush("#858585"),
             };
         }
 
@@ -76,6 +89,12 @@ internal sealed class ThemePalette
             Duplicate = Brush("#C62828"),
             Error = Brush("#D32F2F"),
             Warning = Brush("#EF6C00"),
+            SyntaxComment = Brush("#008000"),
+            SyntaxString = Brush("#A31515"),
+            SyntaxNumber = Brush("#098658"),
+            SyntaxKeyword = Brush("#0000FF"),
+            SyntaxOperator = Brush("#333333"),
+            LineNumber = Brush("#999999"),
         };
     }
 
