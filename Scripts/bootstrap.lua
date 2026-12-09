@@ -13,6 +13,7 @@
 local cfg = _GNI or {}
 local compile_lua = loadstring
 local clock = os and os.clock
+local io_lib = io
 -- Keep a private reference: source capture needs it, project code must not
 -- get a usable debug library.
 local debug_lib = debug
@@ -84,6 +85,17 @@ local function json_encode(v)
     return "null"
 end
 
+local event_file = nil
+if cfg.events and io_lib then
+    event_file = io_lib.open(cfg.events, "w")
+end
+
+local function emit(event)
+    if not event_file then return end
+    event_file:write(json_encode(event), "\n")
+    event_file:flush()
+end
+
 -- -----------------------------------------------------------------------------
 -- Minimal wag stub required by node.lua.
 -- -----------------------------------------------------------------------------
@@ -145,15 +157,39 @@ local function bind_node(path, module_name)
         end
 
         local n = original_node(spec)
+        local file = nil
+        local line = nil
         if info then
-            local file = info.source or ""
+            file = info.source or ""
             if file:sub(1, 1) == "@" then
                 file = file:sub(2)
             end
-            source_of[n] = {
-                file = file,
-                line = info.currentline or 0,
+            line = info.currentline or 0
+            source_of[n] = { file = file, line = line }
+        end
+
+        if event_file then
+            local edges = {}
+            local es = M.edges_of(n)
+            for j = 1, #es do
+                local e = es[j]
+                if e.to ~= nil then
+                    edges[#edges + 1] = { to = tostring(e.to) }
+                elseif e.dynamic then
+                    edges[#edges + 1] = { dynamic = true }
+                end
+            end
+            local ev = {
+                type = "node",
+                id = tostring(n.id),
+                entry = n.entry and true or false,
+                terminal = n.terminal and true or false,
+                edges = edges,
             }
+            if type(n.kind) == "string" then ev.kind = n.kind end
+            if type(n.cluster) == "string" then ev.cluster = n.cluster end
+            if file then ev.source = { file = file, line = line } end
+            emit(ev)
         end
         return n
     end
@@ -187,6 +223,7 @@ local result = {
     node_module = false,
     node_module_name = cfg.module,
     layers = {},
+    file_timings = {},
     failures = {},
     warnings = {},
     nodes = {},
@@ -223,8 +260,11 @@ local ok, err = pcall(function()
     bind_node(cfg.node, cfg.module)
     result.node_module = true
 
-    -- Load the ordered declaration files.
+    -- Load candidate files first. Non-candidate files are only needed if the
+    -- candidate phase found no nodes at all.
+    local M = package.loaded[cfg.module]
     local seq = cfg.layers or {}
+    local entries = {}
     for li = 1, #seq do
         local layer = seq[li]
         local entry = {
@@ -242,34 +282,75 @@ local ok, err = pcall(function()
         end
         local files = layer.files or {}
         entry.files = #files
-        local layer_started = clock and clock() or 0
         result.summary.declaration_files = result.summary.declaration_files + entry.files
+        entries[#entries + 1] = entry
+    end
 
-        for fi = 1, #files do
-            local file = files[fi]
-            local path = file.path
-            local okf, ferr = pcall(function()
-                require(file.module)
-            end)
-            if okf then
-                entry.loaded = entry.loaded + 1
-            else
-                entry.failed = entry.failed + 1
-                result.failures[#result.failures + 1] = {
-                    file = path,
-                    error = tostring(ferr),
-                }
+    local function execute_file(entry, file)
+        emit({ type = "file_start", file = file.path, candidate = file.candidate and true or false })
+        local started = clock and clock() or 0
+        local okf, ferr = pcall(function()
+            require(file.module)
+        end)
+        local elapsed = clock and math.floor((clock() - started) * 1000 + 0.5) or 0
+        entry.ms = entry.ms + elapsed
+        result.file_timings[#result.file_timings + 1] = {
+            file = file.path,
+            ms = elapsed,
+            ok = okf and true or false,
+        }
+        emit({ type = "file_done", file = file.path, ms = elapsed, ok = okf and true or false })
+        if okf then
+            entry.loaded = entry.loaded + 1
+        else
+            entry.failed = entry.failed + 1
+            result.failures[#result.failures + 1] = {
+                file = file.path,
+                error = tostring(ferr),
+            }
+        end
+    end
+
+    local function execute_phase(candidate_only)
+        for li = 1, #seq do
+            local files = seq[li].files or {}
+            local entry = entries[li]
+            for fi = 1, #files do
+                local file = files[fi]
+                local is_candidate = file.candidate and true or false
+                if is_candidate == candidate_only then
+                    execute_file(entry, file)
+                end
             end
         end
+    end
 
-        if clock then
-            entry.ms = math.floor((clock() - layer_started) * 1000 + 0.5)
+    execute_phase(true)
+    if #M.registry == 0 then
+        execute_phase(false)
+    else
+        local skipped = 0
+        for li = 1, #seq do
+            for fi = 1, #(seq[li].files or {}) do
+                if not seq[li].files[fi].candidate then skipped = skipped + 1 end
+            end
         end
-        result.layers[#result.layers + 1] = entry
+        if skipped > 0 then
+            result.scope = "candidate"
+            result.skipped_files = skipped
+            result.warnings[#result.warnings + 1] = {
+                file = "scan-scope",
+                error = "仅扫描候选结点文件；跳过 " .. skipped ..
+                    " 个无关文件（如需完整扫描可再次运行）",
+            }
+        end
+    end
+
+    for li = 1, #entries do
+        result.layers[li] = entries[li]
     end
 
     -- Read the registry into graph data.
-    local M = package.loaded[cfg.module]
     local nodes = result.nodes
     for i = 1, #M.registry do
         local spec = M.registry[i]
@@ -345,6 +426,12 @@ end)
 
 if not ok then
     result.error = tostring(err)
+end
+
+emit({ type = "done", ok = result.ok and true or false, nodes = result.summary.nodes })
+if event_file then
+    event_file:close()
+    event_file = nil
 end
 
 _GNI_RESULT = json_encode(result)

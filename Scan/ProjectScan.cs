@@ -32,6 +32,7 @@ internal sealed class ScanFile
     public string Path;
     public string Module;
     public string Source;
+    public bool Candidate;
 }
 
 internal readonly record struct LuaToken(string Value, char Kind);
@@ -80,7 +81,98 @@ internal static class ProjectScan
         }
         plans.Add(project);
 
+        MarkCandidateClosure(plans, nodeModule);
         return plans;
+    }
+
+    private static void MarkCandidateClosure(List<LayerPlan> plans, string nodeModule)
+    {
+        var fileByPath = new Dictionary<string, ScanFile>(StringComparer.OrdinalIgnoreCase);
+        var fileByModule = new Dictionary<string, ScanFile>(StringComparer.Ordinal);
+        foreach (var plan in plans)
+        {
+            foreach (var file in plan.Files)
+            {
+                fileByPath[file.Path] = file;
+            }
+            foreach (var module in plan.Modules)
+            {
+                if (!fileByModule.ContainsKey(module.Module))
+                {
+                    fileByModule[module.Module] = module;
+                }
+            }
+        }
+
+        var queue = new Queue<ScanFile>();
+        foreach (var plan in plans)
+        {
+            foreach (var file in plan.Files)
+            {
+                if (file.Candidate) queue.Enqueue(file);
+            }
+        }
+
+        while (queue.Count > 0)
+        {
+            var file = queue.Dequeue();
+            foreach (var required in ExtractRequires(file.Source))
+            {
+                if (!fileByModule.TryGetValue(required, out var module)) continue;
+                if (!fileByPath.TryGetValue(module.Path, out var dependency)) continue;
+                if (dependency.Candidate) continue;
+                dependency.Candidate = true;
+                queue.Enqueue(dependency);
+            }
+        }
+
+        foreach (var plan in plans)
+        {
+            plan.Files.Sort((a, b) =>
+            {
+                var byCandidate = b.Candidate.CompareTo(a.Candidate);
+                return byCandidate != 0
+                    ? byCandidate
+                    : string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+    }
+
+    private static bool LooksLikeNodeDeclaration(string source, string nodeModule)
+    {
+        if (ReferencesNodeModule(source, nodeModule)) return true;
+        var tokens = Tokenize(source);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (tokens[i].Kind != 'i' || tokens[i].Value != "node") continue;
+
+            var next = i + 1;
+            if (next < tokens.Count && (tokens[next].Value == "{" || tokens[next].Value == "("))
+            {
+                return true;
+            }
+            if (i > 0 && tokens[i - 1].Value == "." &&
+                next < tokens.Count && (tokens[next].Value == "{" || tokens[next].Value == "("))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static IEnumerable<string> ExtractRequires(string source)
+    {
+        var tokens = Tokenize(source);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (tokens[i].Kind != 'i' || tokens[i].Value != "require") continue;
+            var next = i + 1;
+            if (next < tokens.Count && tokens[next].Value == "(") next++;
+            if (next < tokens.Count && tokens[next].Kind == 's')
+            {
+                yield return tokens[next].Value;
+            }
+        }
     }
 
     internal static bool TryResolveNode(string nodeLua, out string luminosaRoot, out string module)
@@ -256,7 +348,13 @@ internal static class ProjectScan
                 continue;
             }
 
-            plan.Files.Add(new ScanFile { Path = file, Module = module });
+            plan.Files.Add(new ScanFile
+            {
+                Path = file,
+                Module = module,
+                Source = source,
+                Candidate = requireReference || LooksLikeNodeDeclaration(source, nodeModule),
+            });
         }
     }
 

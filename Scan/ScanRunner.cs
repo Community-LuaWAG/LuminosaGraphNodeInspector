@@ -36,7 +36,8 @@ internal static class ScanRunner
     internal static ScanOutcome Run(string luminosaRoot, string nodeLua, string nodeModule,
                                     string scanRoot = null,
                                     int timeoutMs = DefaultTimeoutMs,
-                                    CancellationToken cancellationToken = default)
+                                    CancellationToken cancellationToken = default,
+                                    Action<string> onEvent = null)
     {
         var outcome = new ScanOutcome();
         var stopwatch = Stopwatch.StartNew();
@@ -50,6 +51,8 @@ internal static class ScanRunner
 
         var outPath = Path.Combine(Path.GetTempPath(),
             "LuminosaGraphNodeInspector-" + Guid.NewGuid().ToString("N") + ".json");
+        var eventPath = Path.Combine(Path.GetTempPath(),
+            "LuminosaGraphNodeInspector-" + Guid.NewGuid().ToString("N") + ".events");
         var cleanupOutput = true;
 
         try
@@ -73,6 +76,8 @@ internal static class ScanRunner
                 psi.ArgumentList.Add("--scan-root");
                 psi.ArgumentList.Add(scanRoot);
             }
+            psi.ArgumentList.Add("--events");
+            psi.ArgumentList.Add(eventPath);
             psi.ArgumentList.Add("--out");
             psi.ArgumentList.Add(outPath);
 
@@ -95,14 +100,40 @@ internal static class ScanRunner
             outcome.Started = true;
             using (proc)
             {
-                var deadline = Environment.TickCount64 + timeoutMs;
-                while (!proc.WaitForExit(200))
+                StreamReader eventReader = null;
+                void DrainEvents()
                 {
+                    if (onEvent == null) return;
+                    try
+                    {
+                        if (eventReader == null && File.Exists(eventPath))
+                        {
+                            var stream = new FileStream(eventPath, FileMode.Open,
+                                FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                            eventReader = new StreamReader(stream);
+                        }
+                        while (eventReader != null && eventReader.ReadLine() is { } line)
+                        {
+                            if (!string.IsNullOrWhiteSpace(line)) onEvent(line);
+                        }
+                    }
+                    catch
+                    {
+                        // A partial/temporarily unavailable event file must not
+                        // affect the scan result.
+                    }
+                }
+
+                var deadline = Environment.TickCount64 + timeoutMs;
+                while (!proc.WaitForExit(100))
+                {
+                    DrainEvents();
                     if (cancellationToken.IsCancellationRequested)
                     {
                         outcome.Cancelled = true;
                         TryKill(proc, ref cleanupOutput, outcome);
                         proc.WaitForExit();
+                        DrainEvents();
                         outcome.Error = "扫描已取消";
                         return outcome;
                     }
@@ -111,10 +142,14 @@ internal static class ScanRunner
                         outcome.TimedOut = true;
                         TryKill(proc, ref cleanupOutput, outcome);
                         proc.WaitForExit();
+                        DrainEvents();
                         outcome.Error = $"扫描超时（{timeoutMs} ms），已中止";
                         return outcome;
                     }
                 }
+                DrainEvents();
+                eventReader?.Dispose();
+                eventReader = null;
                 outcome.ExitCode = proc.ExitCode;
             }
 
@@ -142,6 +177,7 @@ internal static class ScanRunner
             try
             {
                 if (cleanupOutput && File.Exists(outPath)) { File.Delete(outPath); }
+                if (cleanupOutput && File.Exists(eventPath)) { File.Delete(eventPath); }
             }
             catch
             {

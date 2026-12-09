@@ -57,5 +57,31 @@ public class ScanIntegrationTests
         Assert.True(project.Present);
         Assert.Contains(project.Files, f => f.Path.EndsWith("nodes_b.lua", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(project.Modules, m => m.Module == "Project.nodes_b");
+        Assert.Contains(project.Files,
+            f => f.Path.EndsWith("nodes_b.lua", StringComparison.OrdinalIgnoreCase) && f.Candidate);
+    }
+
+    [Fact]
+    public void StreamingEventsIncludeFilesAndNodes()
+    {
+        var root = FixtureLuminosa;
+        var node = Path.Combine(root, "Lumi", "Basic", "node.lua");
+        var layers = ProjectScan.Build(root, "Lumi.Basic.node", null, node);
+        var events = Path.Combine(Path.GetTempPath(),
+            "lgn-events-" + Guid.NewGuid().ToString("N") + ".ndjson");
+        try
+        {
+            var result = Bootstrap.Run(node, "Lumi.Basic.node", root, layers, events);
+            Assert.True(result.Ok, result.Error);
+            Assert.True(File.Exists(events));
+            var lines = File.ReadAllLines(events);
+            Assert.Contains(lines, l => l.Contains("\"type\":\"node\"", StringComparison.Ordinal));
+            Assert.Contains(lines, l => l.Contains("\"type\":\"file_start\"", StringComparison.Ordinal));
+            Assert.Contains(lines, l => l.Contains("\"type\":\"done\"", StringComparison.Ordinal));
+        }
+        finally
+        {
+            if (File.Exists(events)) File.Delete(events);
+        }
     }
 }

@@ -40,6 +40,7 @@ internal static class RunMode
         string nodeModule = null;
         string luminosaRoot = null;
         string scanRoot = null;
+        string events = null;
         string output = null;
 
         for (var i = 1; i < args.Length; ++i)
@@ -50,6 +51,7 @@ internal static class RunMode
                 case "--module" when i + 1 < args.Length: nodeModule = args[++i]; break;
                 case "--luminosa" when i + 1 < args.Length: luminosaRoot = args[++i]; break;
                 case "--scan-root" when i + 1 < args.Length: scanRoot = args[++i]; break;
+                case "--events" when i + 1 < args.Length: events = args[++i]; break;
                 case "--out" when i + 1 < args.Length: output = args[++i]; break;
                 default:
                     return Fail($"无法识别的参数：{args[i]}");
@@ -82,15 +84,29 @@ internal static class RunMode
             return Fail($"扫描目录不存在：{scanRoot}");
         }
 
-        BootstrapResult result;
+        BootstrapResult result = null;
         var toolError = false;
+        string json = null;
         try
         {
             var layers = Scan.ProjectScan.Build(Path.GetFullPath(luminosaRoot), nodeModule,
                 string.IsNullOrWhiteSpace(scanRoot) ? null : Path.GetFullPath(scanRoot),
                 Path.GetFullPath(node));
-            result = Bootstrap.Run(Path.GetFullPath(node), nodeModule,
-                Path.GetFullPath(luminosaRoot), layers);
+            if (Settings.ScanCache.TryLoad(Path.GetFullPath(node), nodeModule,
+                    Path.GetFullPath(luminosaRoot), layers, out var cached))
+            {
+                json = cached;
+            }
+            else
+            {
+                result = Bootstrap.Run(Path.GetFullPath(node), nodeModule,
+                    Path.GetFullPath(luminosaRoot), layers, events);
+                if (result.Ok && !string.IsNullOrEmpty(result.RawJson))
+                {
+                    Settings.ScanCache.Store(Path.GetFullPath(node), nodeModule,
+                        Path.GetFullPath(luminosaRoot), layers, result.RawJson);
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -98,9 +114,12 @@ internal static class RunMode
             result = new BootstrapResult { Ok = false, Error = ex.Message };
         }
 
-        var json = result.Ok ? result.RawJson : "{\"ok\":false,\"tool_error\":"
-            + (toolError ? "true" : "false") + ",\"error\":"
-            + JsonEscape(result.Error ?? "未知错误") + "}";
+        if (json == null)
+        {
+            json = result != null && result.Ok ? result.RawJson : "{\"ok\":false,\"tool_error\":"
+                + (toolError ? "true" : "false") + ",\"error\":"
+                + JsonEscape(result?.Error ?? "未知错误") + "}";
+        }
 
         if (!string.IsNullOrEmpty(output))
         {
@@ -118,7 +137,7 @@ internal static class RunMode
                 return Fail($"写输出文件失败：{ex.Message}");
             }
         }
-        if (!result.Ok)
+        if (result != null && !result.Ok)
         {
             return ExitToolMisuse;
         }

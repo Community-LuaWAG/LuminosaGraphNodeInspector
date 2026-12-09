@@ -15,6 +15,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Threading;
 using System.Windows.Controls;
 using System.Windows.Media;
 using LuminosaGraphNodeInspector.Graph;
@@ -41,6 +42,9 @@ public partial class MainWindow : Window
     private bool _syncingClusters;
     private bool _layoutLocked;
     private GraphDocument _document;
+    private GraphDocument _provisional;
+    private DispatcherTimer _provisionalTimer;
+    private bool _provisionalDirty;
     private NodeRecord _selectedNode;
     private readonly Dictionary<string, LayerState> _layerStates = new(StringComparer.Ordinal);
 
@@ -53,6 +57,11 @@ public partial class MainWindow : Window
         Graph.NodeActivated += OnNodeActivated;
         Graph.ClusterStateChanged += OnClusterStateChanged;
         Graph.LayoutChanged += OnLayoutChanged;
+        _provisionalTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(120),
+        };
+        _provisionalTimer.Tick += (_, _) => RefreshProvisional();
 
         // Restore before subscribing; ApplyTheme is called explicitly once.
         ThemeService.Apply(AppSettings.LoadTheme());
@@ -402,6 +411,14 @@ public partial class MainWindow : Window
         _scanInProgress = true;
         _scanCts = new CancellationTokenSource();
         var token = _scanCts.Token;
+        _provisional = new GraphDocument
+        {
+            ProjectRoot = _luminosaRoot,
+            NodeModulePath = _nodePath,
+            NodeModuleName = _nodeModule,
+        };
+        _provisionalDirty = false;
+        _provisionalTimer.Stop();
         RescanButton.IsEnabled = false;
         BindButton.IsEnabled = false;
         ScanRootButton.IsEnabled = false;
@@ -416,7 +433,8 @@ public partial class MainWindow : Window
             var scanRoot = _scanRoot;
             var outcome = await Task.Run(() =>
                 ScanRunner.Run(luminosaRoot, nodePath, nodeModule, scanRoot,
-                    ScanRunner.DefaultTimeoutMs, token));
+                    ScanRunner.DefaultTimeoutMs, token,
+                    ev => Dispatcher.BeginInvoke(new Action(() => OnScanEvent(ev)))));
             ApplyOutcome(outcome);
         }
         catch (Exception ex)
@@ -426,6 +444,7 @@ public partial class MainWindow : Window
         finally
         {
             _scanInProgress = false;
+            _provisionalTimer.Stop();
             _scanCts?.Dispose();
             _scanCts = null;
             ScanProgress.Visibility = Visibility.Collapsed;
@@ -444,8 +463,70 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnScanEvent(string raw)
+    {
+        if (_provisional == null) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var e = doc.RootElement;
+            if (!e.TryGetProperty("type", out var type) || type.GetString() != "node") return;
+
+            var node = new NodeRecord
+            {
+                Id = e.TryGetProperty("id", out var id) ? id.GetString() : "(no id)",
+                Kind = e.TryGetProperty("kind", out var kind) ? kind.GetString() : null,
+                Cluster = e.TryGetProperty("cluster", out var cluster) ? cluster.GetString() : null,
+                Entry = e.TryGetProperty("entry", out var entry) && entry.ValueKind == JsonValueKind.True,
+                Terminal = e.TryGetProperty("terminal", out var terminal) && terminal.ValueKind == JsonValueKind.True,
+            };
+            if (e.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.Object)
+            {
+                node.Source = new SourceLocation
+                {
+                    File = source.TryGetProperty("file", out var file) ? file.GetString() : null,
+                    Line = source.TryGetProperty("line", out var line) && line.TryGetInt32(out var n) ? n : 0,
+                };
+            }
+            if (e.TryGetProperty("edges", out var edges) && edges.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var edgeElement in edges.EnumerateArray())
+                {
+                    var edge = new EdgeRecord
+                    {
+                        FromId = node.Id,
+                        ToId = edgeElement.TryGetProperty("to", out var to) ? to.GetString() : null,
+                        Dynamic = edgeElement.TryGetProperty("dynamic", out var dyn) &&
+                                  dyn.ValueKind == JsonValueKind.True,
+                    };
+                    node.Edges.Add(edge);
+                }
+            }
+            _provisional.Nodes.Add(node);
+            _provisionalDirty = true;
+            StatusText.Text = $"扫描中… 已发现 {_provisional.Nodes.Count} 个结点";
+            if (!_provisionalTimer.IsEnabled) _provisionalTimer.Start();
+        }
+        catch
+        {
+            // A malformed streaming event is ignored; the final JSON remains authoritative.
+        }
+    }
+
+    private void RefreshProvisional()
+    {
+        _provisionalTimer.Stop();
+        if (!_provisionalDirty || _provisional == null) return;
+        _provisionalDirty = false;
+        Graph.SetDocument(_provisional);
+        Graph.SetFilter(SearchBox.Text, (KindFilter.SelectedItem as ComboBoxItem)?.Content as string);
+        OnNodeSelected(null);
+    }
+
     private void ApplyOutcome(ScanOutcome outcome)
     {
+        _provisionalTimer.Stop();
+        _provisional = null;
         if (outcome.Cancelled)
         {
             StatusText.Text = "扫描已取消（保留上一次结果）";

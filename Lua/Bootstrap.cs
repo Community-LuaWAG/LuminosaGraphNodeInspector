@@ -88,13 +88,18 @@ internal static class Bootstrap
     /// <param name="luminosaRoot">包含 WagLib、Lumi、Nosa 的目录</param>
     /// <param name="layers">扫描计划（顺序即装载顺序）</param>
     internal static BootstrapResult Run(string nodeLuaPath, string nodeModule, string luminosaRoot,
-                                        System.Collections.Generic.IReadOnlyList<Scan.LayerPlan> layers)
+                                        System.Collections.Generic.IReadOnlyList<Scan.LayerPlan> layers,
+                                        string eventsPath = null)
     {
         var sb = new StringBuilder();
         sb.Append("_GNI = { node = ").Append(LuaQuote(nodeLuaPath))
           .Append(", module = ").Append(LuaQuote(nodeModule))
-          .Append(", luminosa = ").Append(LuaQuote(luminosaRoot))
-          .Append(", layers = {");
+          .Append(", luminosa = ").Append(LuaQuote(luminosaRoot));
+        if (!string.IsNullOrEmpty(eventsPath))
+        {
+            sb.Append(", events = ").Append(LuaQuote(eventsPath));
+        }
+        sb.Append(", layers = {");
 
         foreach (var layer in layers)
         {
@@ -115,7 +120,9 @@ internal static class Bootstrap
             {
                 if (i > 0) { sb.Append(','); }
                 sb.Append("{ path=").Append(LuaQuote(layer.Files[i].Path))
-                  .Append(", module=").Append(LuaQuote(layer.Files[i].Module)).Append('}');
+                  .Append(", module=").Append(LuaQuote(layer.Files[i].Module))
+                  .Append(", candidate=").Append(layer.Files[i].Candidate ? "true" : "false")
+                  .Append('}');
             }
             sb.Append("}},");
         }
