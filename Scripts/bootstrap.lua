@@ -12,6 +12,10 @@
 
 local cfg = _GNI or {}
 local compile_lua = loadstring
+-- Keep a private reference: source capture needs it, project code must not
+-- get a usable debug library.
+local debug_lib = debug
+local source_of = setmetatable({}, { __mode = "k" })
 
 io = nil
 os = nil
@@ -114,6 +118,26 @@ local function bind_node(path, module_name)
     if type(M.edges_of) ~= "function" then error("node.lua is missing edges_of()", 0) end
 
     package.loaded[module_name] = M
+
+    -- Capture the source line of node{...} without changing node.lua's
+    -- contract or adding fields to user-visible specs.
+    local original_node = M.node
+    M.node = function(spec)
+        local info = debug_lib and debug_lib.getinfo(2, "Sl")
+        local n = original_node(spec)
+        if info then
+            local file = info.source or ""
+            if file:sub(1, 1) == "@" then
+                file = file:sub(2)
+            end
+            source_of[n] = {
+                file = file,
+                line = info.currentline or 0,
+            }
+        end
+        return n
+    end
+
     return M
 end
 
@@ -147,7 +171,7 @@ local result = {
     nodes = {},
     duplicates = {},
     scope_error = nil,
-    summary = { nodes = 0, edges = 0, dynamic = 0, failed_files = 0 },
+    summary = { nodes = 0, edges = 0, dynamic = 0, failed_files = 0, declaration_files = 0 },
 }
 
 local ok, err = pcall(function()
@@ -195,6 +219,7 @@ local ok, err = pcall(function()
         end
         local files = layer.files or {}
         entry.files = #files
+        result.summary.declaration_files = result.summary.declaration_files + entry.files
 
         for fi = 1, #files do
             local file = files[fi]
@@ -230,6 +255,11 @@ local ok, err = pcall(function()
         if type(spec.kind) == "string" then n.kind = spec.kind end
         if type(spec.cluster) == "string" then n.cluster = spec.cluster end
 
+        local source = source_of[spec]
+        if source then
+            n.source = { file = source.file, line = source.line }
+        end
+
         local es = M.edges_of(spec)
         for j = 1, #es do
             local e = es[j]
@@ -250,7 +280,11 @@ local ok, err = pcall(function()
 
     result.summary.nodes = #nodes
     result.summary.failed_files = #result.failures
-    result.ok = #result.failures == 0 and #result.duplicates == 0 and result.scope_error == nil
+    result.empty = #nodes == 0
+    result.ok = #result.failures == 0
+        and #result.duplicates == 0
+        and result.scope_error == nil
+        and not (#nodes == 0 and result.summary.declaration_files > 0)
 end)
 
 if not ok then

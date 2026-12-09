@@ -74,8 +74,9 @@ internal static class ProjectScan
         };
         foreach (var root in projectRoots)
         {
-            var moduleRoot = FindProjectModuleRoot(root);
-            AddRoot(project, root, moduleRoot, nodeModule, skip, seen, seenModules);
+            // The engine's Project layer is always named Project, regardless
+            // of where the selected project directory happens to live.
+            AddRoot(project, root, root, nodeModule, skip, seen, seenModules, "Project");
         }
         plans.Add(project);
 
@@ -197,30 +198,10 @@ internal static class ProjectScan
         return directLua ? new List<string> { selected } : new List<string>();
     }
 
-    private static string FindProjectModuleRoot(string projectRoot)
-    {
-        var current = new DirectoryInfo(Path.GetFullPath(projectRoot));
-        while (current != null)
-        {
-            if (string.Equals(current.Name, "Project", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(current.Name, "Projects", StringComparison.OrdinalIgnoreCase))
-            {
-                if (string.Equals(current.Name, "Project", StringComparison.OrdinalIgnoreCase) &&
-                    current.Parent != null &&
-                    string.Equals(current.Parent.Name, "Luminosa", StringComparison.OrdinalIgnoreCase))
-                {
-                    return current.Parent.FullName;
-                }
-                return current.FullName;
-            }
-            current = current.Parent;
-        }
-        return Path.GetFullPath(projectRoot);
-    }
-
     private static void AddRoot(LayerPlan plan, string directory, string moduleRoot,
                                 string nodeModule, string skip, HashSet<string> seen,
-                                Dictionary<string, string> seenModules)
+                                Dictionary<string, string> seenModules,
+                                string modulePrefix = null)
     {
         if (!Directory.Exists(directory))
         {
@@ -241,17 +222,23 @@ internal static class ProjectScan
             }
 
             var relative = WithoutExtension(Path.GetRelativePath(moduleRoot, file));
-            var module = relative.Replace(Path.DirectorySeparatorChar, '.')
+            var baseModule = relative.Replace(Path.DirectorySeparatorChar, '.')
                 .Replace(Path.AltDirectorySeparatorChar, '.');
+            var module = string.IsNullOrEmpty(modulePrefix)
+                ? baseModule
+                : modulePrefix + "." + baseModule;
             var source = File.ReadAllText(file);
             var moduleAdded = AddModule(plan, module, file, source, seenModules);
             if (string.Equals(Path.GetFileNameWithoutExtension(file), "init", StringComparison.OrdinalIgnoreCase))
             {
-                var alias = Path.GetDirectoryName(relative)?
+                var aliasBase = Path.GetDirectoryName(relative)?
                     .Replace(Path.DirectorySeparatorChar, '.')
                     .Replace(Path.AltDirectorySeparatorChar, '.');
-                if (!string.IsNullOrEmpty(alias))
+                if (!string.IsNullOrEmpty(aliasBase))
                 {
+                    var alias = string.IsNullOrEmpty(modulePrefix)
+                        ? aliasBase
+                        : modulePrefix + "." + aliasBase;
                     AddModule(plan, alias, file, source, seenModules);
                 }
             }
@@ -259,13 +246,17 @@ internal static class ProjectScan
             {
                 continue;
             }
-            var declarationModule = module;
-            if (!moduleAdded || !ReferencesNodeModule(source, nodeModule))
+
+            // Project / Nosa files may register nodes through a helper, so a
+            // direct require("...node") is not a reliable admission filter.
+            // Engine layers keep the cheap filter; project layers load all.
+            var requireReference = plan.Name == "WagLib" || plan.Name == "Lumi";
+            if (!moduleAdded || (requireReference && !ReferencesNodeModule(source, nodeModule)))
             {
                 continue;
             }
 
-            plan.Files.Add(new ScanFile { Path = file, Module = declarationModule });
+            plan.Files.Add(new ScanFile { Path = file, Module = module });
         }
     }
 

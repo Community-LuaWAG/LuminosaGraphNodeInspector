@@ -14,8 +14,13 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using LuminosaGraphNodeInspector.Graph;
 using LuminosaGraphNodeInspector.Lua;
+using LuminosaGraphNodeInspector.Model;
 using LuminosaGraphNodeInspector.Scan;
+using LuminosaGraphNodeInspector.Source;
+using LuminosaGraphNodeInspector.Theme;
 using Microsoft.Win32;
 
 namespace LuminosaGraphNodeInspector;
@@ -28,10 +33,67 @@ public partial class MainWindow : Window
     private string _scanRoot;     // null = 自动查找邻近的 Project / Projects
     private string _pendingOpenPath;
     private bool _scanInProgress;
+    private GraphDocument _document;
+    private NodeRecord _selectedNode;
 
     public MainWindow()
     {
         InitializeComponent();
+        Graph.NodeSelected += OnNodeSelected;
+        Graph.NodeActivated += OnNodeActivated;
+        ThemeService.ThemeChanged += ApplyTheme;
+        ApplyTheme();
+    }
+
+    private void OnToggleTheme(object sender, RoutedEventArgs e)
+    {
+        ThemeService.Toggle();
+    }
+
+    private void OnNodeSelected(NodeRecord node)
+    {
+        _selectedNode = node;
+        if (node == null)
+        {
+            SelectedIdText.Text = "未选中";
+            SelectedMetaText.Text = "";
+            SelectedSourceText.Text = "";
+            OpenSourceButton.IsEnabled = false;
+            return;
+        }
+
+        SelectedIdText.Text = node.Id;
+        var flags = new List<string>();
+        if (node.Entry) flags.Add("entry");
+        if (node.Terminal) flags.Add("terminal");
+        if (node.Duplicate) flags.Add("duplicate");
+        if (node.HasDynamicEdge) flags.Add("dynamic edge");
+        if (node.HasMissingTarget) flags.Add("missing target");
+
+        SelectedMetaText.Text = (node.Subtitle ?? "") +
+                                (flags.Count > 0 ? "\n" + string.Join(" · ", flags) : "");
+        SelectedSourceText.Text = node.Source != null && node.Source.IsKnown
+            ? $"源码：{node.Source.File}:{node.Source.Line}"
+            : "源码：无位置";
+        OpenSourceButton.IsEnabled = node.Source != null && node.Source.IsKnown;
+    }
+
+    private void OnNodeActivated(NodeRecord node)
+    {
+        if (node?.Source == null || !node.Source.IsKnown)
+        {
+            MessageBox.Show(this, "这个结点没有可用的源码位置。", "没有源码位置",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var window = new SourcePreviewWindow(node.Source, _luminosaRoot) { Owner = this };
+        window.ShowDialog();
+    }
+
+    private void OnOpenSelectedSource(object sender, RoutedEventArgs e)
+    {
+        OnNodeActivated(_selectedNode);
     }
 
     // -------------------------------------------------------------------------
@@ -263,15 +325,79 @@ public partial class MainWindow : Window
             FailuresList.ItemsSource = failures;
             FailuresCountText.Text = failures.Count == 0 ? "无" : (failures.Count + " 个");
 
-            var partial = !graphOk && failures.Count > 0;
-            var scopeError = r.TryGetProperty("scope_error", out var scopeElement) &&
-                             scopeElement.ValueKind == JsonValueKind.String
-                ? scopeElement.GetString()
-                : null;
-            StatusText.Text = (partial ? "扫描部分完成" : graphOk ? "扫描完成" : "扫描发现契约错误") +
+            var document = GraphDocument.FromJson(r, _luminosaRoot, _nodePath, _nodeModule);
+            document.Failures.AddRange(failures);
+            document.Partial = !document.GraphOk &&
+                               (failures.Count > 0 || document.Duplicates.Count > 0 ||
+                                document.ScopeError != null);
+            _document = document;
+            Graph.SetDocument(document);
+            OnNodeSelected(null);
+
+            var partial = document.Partial;
+            var scopeError = document.ScopeError;
+            StatusText.Text = (partial ? "扫描部分完成" :
+                               document.GraphOk ? "扫描完成" : "扫描发现契约错误") +
                               (string.IsNullOrEmpty(scopeError) ? "" : "：" + scopeError) +
                               $"（退出码 {outcome.ExitCode}）：{nodes} 结点 ／ {edges} 边" +
                               (outcome.TimedOut ? "　超时" : "");
+        }
+    }
+
+    private void ApplyTheme()
+    {
+        var p = ThemeService.Palette;
+        RootDock.Background = p.AppBackground;
+        TopBar.Background = p.PanelBackground;
+        TopBar.BorderBrush = p.PanelBorder;
+        StatusBar.Background = p.PanelBackground;
+        StatusBar.BorderBrush = p.PanelBorder;
+        SideBar.Background = p.PanelBackground;
+        SideBar.BorderBrush = p.PanelBorder;
+        DetailBar.Background = p.PanelBackground;
+        DetailBar.BorderBrush = p.PanelBorder;
+
+        foreach (var text in FindVisualChildren<TextBlock>(this))
+        {
+            text.Foreground = p.TextPrimary;
+        }
+
+        StatusText.Foreground = p.TextPrimary;
+        BindingText.Foreground = p.TextMuted;
+        SummaryText.Foreground = p.TextPrimary;
+        FailuresCountText.Foreground = p.TextMuted;
+        SelectedIdText.Foreground = p.TextPrimary;
+        SelectedMetaText.Foreground = p.TextMuted;
+        SelectedSourceText.Foreground = p.TextMuted;
+
+        foreach (var button in new[] { BindButton, ScanRootButton, RescanButton, ThemeButton, OpenSourceButton })
+        {
+            button.Background = p.PanelBackground;
+            button.Foreground = p.TextPrimary;
+            button.BorderBrush = p.PanelBorder;
+        }
+
+        Graph.ApplyTheme();
+        ResetLayerColors();
+    }
+
+    private void ResetLayerColors()
+    {
+        var muted = ThemeService.Palette.TextMuted;
+        foreach (var text in new[] { LayerWagLib, LayerLumi, LayerNosa, LayerProject })
+        {
+            text.Foreground = muted;
+        }
+    }
+
+    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
+    {
+        if (parent == null) yield break;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T typed) yield return typed;
+            foreach (var nested in FindVisualChildren<T>(child)) yield return nested;
         }
     }
 
@@ -307,33 +433,33 @@ public partial class MainWindow : Window
         };
         if (target == null) { return; }
 
+        var palette = ThemeService.Palette;
         if (!string.IsNullOrEmpty(message))
         {
             target.Text = name.PadRight(8) + message;
-            target.Foreground = System.Windows.Media.Brushes.DarkOrange;
+            target.Foreground = palette.Warning;
             return;
         }
 
         if (!present)
         {
             target.Text = name.PadRight(8) + "缺失";
-            target.Foreground = System.Windows.Media.Brushes.Gray;
+            target.Foreground = palette.TextMuted;
             return;
         }
 
         if (files == 0)
         {
             target.Text = name.PadRight(8) + "未发现结点声明";
-            target.Foreground = System.Windows.Media.Brushes.Gray;
+            target.Foreground = palette.TextMuted;
             return;
         }
 
         var state = failed == 0 ? "全部成功" : (failed == files ? "全部失败" : "部分失败");
         target.Text = name.PadRight(8) + state + $"（{files} 文件，失败 {failed}）";
         target.Foreground = failed == 0
-            ? System.Windows.Media.Brushes.SeaGreen
-            : (failed == files ? System.Windows.Media.Brushes.Firebrick
-                               : System.Windows.Media.Brushes.DarkOrange);
+            ? palette.Accent
+            : (failed == files ? palette.Error : palette.Warning);
     }
 
     /// <summary>绑定行的显示：短路径 + 完整路径进 ToolTip（窗口装不下长路径）。</summary>
@@ -355,6 +481,11 @@ public partial class MainWindow : Window
         SummaryText.Text = "结点 0 ／ 边 0 ／ 动态 0";
         FailuresCountText.Text = "无";
         FailuresList.ItemsSource = null;
+        ResetLayerColors();
+        _document = null;
+        _selectedNode = null;
+        OnNodeSelected(null);
+        Graph.SetDocument(null);
     }
 
     private static string Trim(string s, int max)

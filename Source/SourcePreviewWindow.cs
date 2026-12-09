@@ -1,0 +1,184 @@
+using System;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
+using LuminosaGraphNodeInspector.Model;
+using LuminosaGraphNodeInspector.Theme;
+
+namespace LuminosaGraphNodeInspector.Source;
+
+internal sealed class SourcePreviewWindow : Window
+{
+    private readonly RichTextBox _text = new();
+    private readonly string _resolvedPath;
+
+    internal SourcePreviewWindow(SourceLocation location, string projectRoot)
+    {
+        Title = "源码预览";
+        Width = 980;
+        Height = 720;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+
+        _resolvedPath = Resolve(location?.File, projectRoot);
+
+        var root = new DockPanel();
+        Content = root;
+
+        var header = new Border
+        {
+            Padding = new Thickness(10, 6, 10, 6),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+        };
+        DockPanel.SetDock(header, Dock.Top);
+        root.Children.Add(header);
+
+        var headerPanel = new DockPanel();
+        header.Child = headerPanel;
+
+        var close = new Button
+        {
+            Content = "关闭",
+            Padding = new Thickness(12, 3, 12, 3),
+            Margin = new Thickness(8, 0, 0, 0),
+        };
+        close.Click += (_, _) => Close();
+        DockPanel.SetDock(close, Dock.Right);
+        headerPanel.Children.Add(close);
+
+        var pathText = new TextBlock
+        {
+            Text = string.IsNullOrEmpty(_resolvedPath)
+                ? "（无源码位置）"
+                : $"{_resolvedPath}  :  {Math.Max(1, location?.Line ?? 1)}",
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        headerPanel.Children.Add(pathText);
+
+        _text.IsReadOnly = true;
+        _text.IsReadOnlyCaretVisible = false;
+        _text.FontFamily = new FontFamily("Consolas");
+        _text.FontSize = 13;
+        _text.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        _text.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+        _text.BorderThickness = new Thickness(0);
+        _text.Padding = new Thickness(10);
+        root.Children.Add(_text);
+
+        ThemeService.ThemeChanged += ApplyTheme;
+        Closed += (_, _) => ThemeService.ThemeChanged -= ApplyTheme;
+
+        ApplyTheme();
+        Load(location);
+    }
+
+    private static string Resolve(string file, string projectRoot)
+    {
+        if (string.IsNullOrWhiteSpace(file)) return null;
+        if (Path.IsPathRooted(file)) return file;
+        return string.IsNullOrEmpty(projectRoot)
+            ? file
+            : Path.GetFullPath(Path.Combine(projectRoot, file));
+    }
+
+    private void Load(SourceLocation location)
+    {
+        var doc = new FlowDocument
+        {
+            PagePadding = new Thickness(0),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 13,
+        };
+        _text.Document = doc;
+
+        if (string.IsNullOrEmpty(_resolvedPath) || !File.Exists(_resolvedPath))
+        {
+            var p = new Paragraph(new Run("找不到源码文件：\n" + (_resolvedPath ?? "（无路径）")));
+            doc.Blocks.Add(p);
+            return;
+        }
+
+        string[] lines;
+        try
+        {
+            lines = File.ReadAllLines(_resolvedPath);
+        }
+        catch (Exception ex)
+        {
+            doc.Blocks.Add(new Paragraph(new Run("读取失败：" + ex.Message)));
+            return;
+        }
+
+        var target = Math.Clamp(location?.Line ?? 1, 1, Math.Max(1, lines.Length));
+        Paragraph targetParagraph = null;
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var paragraph = new Paragraph
+            {
+                Margin = new Thickness(0),
+                Padding = new Thickness(2, 0, 2, 0),
+            };
+            paragraph.Inlines.Add(new Run($"{i + 1,5}  {lines[i]}"));
+            if (i + 1 == target)
+            {
+                targetParagraph = paragraph;
+            }
+            doc.Blocks.Add(paragraph);
+        }
+
+        if (targetParagraph != null)
+        {
+            targetParagraph.Background = ThemeService.Palette.Selected;
+            targetParagraph.Foreground = Brushes.Black;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    _text.ScrollToVerticalOffset(Math.Max(0, (target - 6) * 16.0));
+                }
+                catch
+                {
+                    // 滚动失败不影响阅读。
+                }
+            }), System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+    }
+
+    private void ApplyTheme()
+    {
+        var p = ThemeService.Palette;
+        Background = p.AppBackground;
+        Foreground = p.TextPrimary;
+
+        if (Content is DockPanel dock)
+        {
+            foreach (var child in dock.Children)
+            {
+                if (child is Border border)
+                {
+                    border.Background = p.PanelBackground;
+                    border.BorderBrush = p.PanelBorder;
+                    if (border.Child is DockPanel header)
+                    {
+                        foreach (var item in header.Children)
+                        {
+                            if (item is TextBlock text) text.Foreground = p.TextPrimary;
+                            if (item is Button button)
+                            {
+                                button.Background = p.PanelBackground;
+                                button.Foreground = p.TextPrimary;
+                                button.BorderBrush = p.PanelBorder;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        _text.Background = p.GraphBackground;
+        _text.Foreground = p.TextPrimary;
+    }
+}
