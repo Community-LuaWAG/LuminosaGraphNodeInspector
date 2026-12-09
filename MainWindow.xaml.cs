@@ -38,6 +38,7 @@ public partial class MainWindow : Window
     private string _pendingScanRoot;
     private bool _scanInProgress;
     private CancellationTokenSource _scanCts;
+    private bool _syncingClusters;
     private GraphDocument _document;
     private NodeRecord _selectedNode;
     private readonly Dictionary<string, LayerState> _layerStates = new(StringComparer.Ordinal);
@@ -49,6 +50,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         Graph.NodeSelected += OnNodeSelected;
         Graph.NodeActivated += OnNodeActivated;
+        Graph.ClusterStateChanged += OnClusterStateChanged;
 
         // Restore before subscribing; ApplyTheme is called explicitly once.
         ThemeService.Apply(AppSettings.LoadTheme());
@@ -65,6 +67,26 @@ public partial class MainWindow : Window
     private void OnFitGraph(object sender, RoutedEventArgs e)
     {
         Graph.FitToView();
+    }
+
+    private void OnResetLayout(object sender, RoutedEventArgs e)
+    {
+        Graph.ResetLayout();
+    }
+
+    private void OnClusterStateChanged(string cluster, bool collapsed)
+    {
+        if (_syncingClusters) return;
+        foreach (var child in ClustersPanel.Children)
+        {
+            if (child is CheckBox cb && (string)cb.Tag == cluster)
+            {
+                _syncingClusters = true;
+                cb.IsChecked = !collapsed;
+                _syncingClusters = false;
+                return;
+            }
+        }
     }
 
     private void OnFilterChanged(object sender, EventArgs e)
@@ -94,6 +116,43 @@ public partial class MainWindow : Window
             KindFilter.Items.Add(new ComboBoxItem { Content = kind });
         }
         KindFilter.SelectedIndex = 0;
+    }
+
+    private void PopulateClusters(GraphDocument document)
+    {
+        ClustersPanel.Children.Clear();
+        var clusters = new List<string>();
+        foreach (var node in document.Nodes)
+        {
+            if (!string.IsNullOrWhiteSpace(node.Cluster) && !clusters.Contains(node.Cluster))
+            {
+                clusters.Add(node.Cluster);
+            }
+        }
+        clusters.Sort(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var cluster in clusters)
+        {
+            var count = document.Nodes.Count(n => n.Cluster == cluster);
+            var cb = new CheckBox
+            {
+                Content = $"{cluster}（{count}）",
+                IsChecked = true,
+                Tag = cluster,
+                Margin = new Thickness(0, 2, 0, 2),
+                Foreground = ThemeService.Palette.TextPrimary,
+            };
+            var captured = cluster;
+            cb.Checked += (_, _) =>
+            {
+                if (!_syncingClusters) Graph.SetClusterCollapsed(captured, false);
+            };
+            cb.Unchecked += (_, _) =>
+            {
+                if (!_syncingClusters) Graph.SetClusterCollapsed(captured, true);
+            };
+            ClustersPanel.Children.Add(cb);
+        }
     }
 
     private void OnNodeSelected(NodeRecord node)
@@ -450,6 +509,7 @@ public partial class MainWindow : Window
                 ? "无"
                 : (document.Warnings.Count + " 个");
             PopulateKinds(document);
+            PopulateClusters(document);
             SearchBox.Text = "";
             Graph.SetDocument(document);
             Graph.SetFilter("", null);
@@ -497,7 +557,7 @@ public partial class MainWindow : Window
         SelectedMetaText.Foreground = p.TextMuted;
         SelectedSourceText.Foreground = p.TextMuted;
 
-        foreach (var button in new[] { BindButton, ScanRootButton, RescanButton, CancelButton, FitButton, ThemeButton, OpenSourceButton })
+        foreach (var button in new[] { BindButton, ScanRootButton, RescanButton, CancelButton, FitButton, ResetLayoutButton, ThemeButton, OpenSourceButton })
         {
             button.Background = p.PanelBackground;
             button.Foreground = p.TextPrimary;
@@ -521,6 +581,11 @@ public partial class MainWindow : Window
         KindFilter.Background = p.GraphBackground;
         KindFilter.Foreground = p.TextPrimary;
         KindFilter.BorderBrush = p.PanelBorder;
+
+        foreach (var child in ClustersPanel.Children)
+        {
+            if (child is CheckBox cb) cb.Foreground = p.TextPrimary;
+        }
 
         Graph.ApplyTheme();
         RenderLayerStates();
@@ -646,6 +711,7 @@ public partial class MainWindow : Window
         FailuresList.ItemsSource = null;
         WarningsCountText.Text = "无";
         WarningsList.ItemsSource = null;
+        ClustersPanel.Children.Clear();
         RenderLayerStates();
         _document = null;
         _selectedNode = null;

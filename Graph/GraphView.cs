@@ -21,6 +21,9 @@ public sealed class GraphView : FrameworkElement
 
     private GraphDocument _document;
     private readonly Dictionary<NodeRecord, Rect> _rects = new();
+    private readonly Dictionary<NodeRecord, Point> _manualPositions = new();
+    private readonly Dictionary<string, Rect> _clusterRects = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _collapsedClusters = new(StringComparer.Ordinal);
     private readonly Dictionary<string, NodeRecord> _byId = new(StringComparer.Ordinal);
     private HashSet<NodeRecord> _visible = new();
     private HashSet<NodeRecord> _neighbors = new();
@@ -34,6 +37,10 @@ public sealed class GraphView : FrameworkElement
     private Point _panStart;
     private Point _panOrigin;
     private bool _needsFit;
+    private NodeRecord _dragNode;
+    private Point _dragStart;
+    private Point _dragOrigin;
+    private bool _dragMoved;
 
     public GraphView()
     {
@@ -44,6 +51,7 @@ public sealed class GraphView : FrameworkElement
 
     public event Action<NodeRecord> NodeSelected;
     public event Action<NodeRecord> NodeActivated;
+    public event Action<string, bool> ClusterStateChanged;
 
     public NodeRecord SelectedNode => _selected;
 
@@ -52,9 +60,13 @@ public sealed class GraphView : FrameworkElement
         _document = document;
         _selected = null;
         _rects.Clear();
+        _manualPositions.Clear();
+        _clusterRects.Clear();
+        _collapsedClusters.Clear();
         _byId.Clear();
         _visible.Clear();
         _neighbors.Clear();
+        _dragNode = null;
         _zoom = 1.0;
         _pan = new Point(0, 0);
         _needsFit = true;
@@ -68,16 +80,50 @@ public sealed class GraphView : FrameworkElement
             }
             Layout(document);
             RebuildVisibility();
+            RebuildClusterRects();
         }
 
         InvalidateVisual();
     }
+
+    public void ResetLayout()
+    {
+        _manualPositions.Clear();
+        if (_document != null)
+        {
+            Layout(_document);
+            RebuildClusterRects();
+        }
+        _needsFit = true;
+        _fitVisible = false;
+        InvalidateVisual();
+    }
+
+    public void SetClusterCollapsed(string cluster, bool collapsed)
+    {
+        if (string.IsNullOrEmpty(cluster)) return;
+        var changed = collapsed ? _collapsedClusters.Add(cluster) : _collapsedClusters.Remove(cluster);
+        if (!changed) return;
+        RebuildClusterRects();
+        if (_selected != null && IsCollapsed(_selected))
+        {
+            _selected = null;
+            NodeSelected?.Invoke(null);
+        }
+        _needsFit = true;
+        _fitVisible = _visible.Count > 0;
+        ClusterStateChanged?.Invoke(cluster, collapsed);
+        InvalidateVisual();
+    }
+
+    public bool IsClusterCollapsed(string cluster) => _collapsedClusters.Contains(cluster);
 
     public void SetFilter(string query, string kind)
     {
         _query = query ?? "";
         _kindFilter = string.IsNullOrWhiteSpace(kind) || kind == "全部类型" ? null : kind;
         RebuildVisibility();
+        RebuildClusterRects();
         if (_selected != null && !_visible.Contains(_selected))
         {
             _selected = null;
@@ -223,9 +269,87 @@ public sealed class GraphView : FrameworkElement
             {
                 var x = MarginX + group.Key * LayerGap;
                 var y = MarginY + row * RowGap;
+                if (_manualPositions.TryGetValue(node, out var manual))
+                {
+                    x = manual.X;
+                    y = manual.Y;
+                }
                 _rects[node] = new Rect(x, y, NodeWidth, NodeHeight);
                 row++;
             }
+        }
+    }
+
+    private bool IsNodeVisible(NodeRecord node) =>
+        _visible.Contains(node) && !IsCollapsed(node);
+
+    private bool IsCollapsed(NodeRecord node) =>
+        node != null && !string.IsNullOrEmpty(node.Cluster) &&
+        _collapsedClusters.Contains(node.Cluster);
+
+    private bool IsClusterVisible(string cluster) =>
+        !string.IsNullOrEmpty(cluster) && _clusterRects.ContainsKey(cluster);
+
+    private Rect? EndpointRect(NodeRecord node)
+    {
+        if (node == null) return null;
+        if (IsCollapsed(node) && _clusterRects.TryGetValue(node.Cluster, out var clusterRect))
+        {
+            return clusterRect;
+        }
+        if (!_visible.Contains(node) || !_rects.TryGetValue(node, out var rect))
+        {
+            return null;
+        }
+        return rect;
+    }
+
+    private void RebuildClusterRects()
+    {
+        _clusterRects.Clear();
+        if (_document == null) return;
+
+        foreach (var group in _document.Nodes
+                     .Where(n => IsCollapsed(n))
+                     .GroupBy(n => n.Cluster))
+        {
+            var members = group.Where(n => _visible.Contains(n)).ToList();
+            if (members.Count == 0) continue;
+
+            var bounds = Rect.Empty;
+            foreach (var member in members)
+            {
+                if (_rects.TryGetValue(member, out var rect)) bounds.Union(rect);
+            }
+            if (bounds.IsEmpty) continue;
+
+            const double w = 190;
+            const double h = 58;
+            _clusterRects[group.Key] = new Rect(
+                bounds.X + bounds.Width / 2 - w / 2,
+                bounds.Y + bounds.Height / 2 - h / 2,
+                w, h);
+        }
+    }
+
+    private void DrawClusterCard(DrawingContext dc, ThemePalette palette, string cluster, Rect world)
+    {
+        var rect = ToScreen(world);
+        var pen = new Pen(palette.Accent, 2.0);
+        dc.DrawRoundedRectangle(palette.NodeFill, pen, rect, 6 * _zoom, 6 * _zoom);
+        var count = _document?.Nodes.Count(n => n.Cluster == cluster) ?? 0;
+        var title = Text($"{cluster}（{count}）", 13 * _zoom,
+            FontWeights.SemiBold, palette.TextPrimary);
+        title.MaxTextWidth = Math.Max(4, rect.Width - 20 * _zoom);
+        title.Trimming = TextTrimming.CharacterEllipsis;
+        dc.DrawText(title, new Point(rect.Left + 10 * _zoom, rect.Top + 8 * _zoom));
+        if (_zoom >= 0.5)
+        {
+            var sub = Text("已折叠 · 双击展开", 9.5 * _zoom,
+                FontWeights.Normal, palette.TextMuted);
+            sub.MaxTextWidth = Math.Max(4, rect.Width - 20 * _zoom);
+            sub.Trimming = TextTrimming.CharacterEllipsis;
+            dc.DrawText(sub, new Point(rect.Left + 10 * _zoom, rect.Top + 30 * _zoom));
         }
     }
 
@@ -256,22 +380,31 @@ public sealed class GraphView : FrameworkElement
             return;
         }
 
+        var drawnEdges = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in _document.Nodes)
         {
             if (!_visible.Contains(node)) continue;
             foreach (var edge in node.Edges)
             {
+                var endpoint = IsCollapsed(node) ? node.Cluster : node.Id;
+                var key = endpoint + "->" + (edge.ToId ?? (edge.Dynamic ? "*dynamic*" : "*missing*"));
+                if (!drawnEdges.Add(key)) continue;
                 DrawEdge(dc, palette, node, edge);
             }
         }
 
         foreach (var node in _document.Nodes)
         {
-            if (!_visible.Contains(node)) continue;
+            if (!IsNodeVisible(node)) continue;
             if (_rects.TryGetValue(node, out var world))
             {
                 DrawNode(dc, palette, node, world);
             }
+        }
+
+        foreach (var pair in _clusterRects)
+        {
+            DrawClusterCard(dc, palette, pair.Key, pair.Value);
         }
     }
 
@@ -301,7 +434,12 @@ public sealed class GraphView : FrameworkElement
         foreach (var pair in _rects)
         {
             if (useVisible && !_visible.Contains(pair.Key)) continue;
+            if (IsCollapsed(pair.Key)) continue;
             bounds.Union(pair.Value);
+        }
+        foreach (var rect in _clusterRects.Values)
+        {
+            bounds.Union(rect);
         }
         if (bounds.IsEmpty) return;
 
@@ -331,9 +469,12 @@ public sealed class GraphView : FrameworkElement
 
     private void DrawEdge(DrawingContext dc, ThemePalette palette, NodeRecord from, EdgeRecord edge)
     {
-        if (!_visible.Contains(from) || !_rects.TryGetValue(from, out var fromRect)) return;
+        var fromWorld = EndpointRect(from);
+        if (!fromWorld.HasValue) return;
+        if (!_visible.Contains(from)) return;
 
-        var start = ToScreen(new Point(fromRect.Right, fromRect.Top + fromRect.Height / 2));
+        var start = ToScreen(new Point(fromWorld.Value.Right,
+            fromWorld.Value.Top + fromWorld.Value.Height / 2));
         Point end;
         NodeRecord target = null;
         var missing = edge.MissingTarget || edge.Dynamic;
@@ -345,14 +486,20 @@ public sealed class GraphView : FrameworkElement
             end = new Point(start.X + 70 * _zoom, start.Y);
         }
         else if (edge.Dynamic || !_byId.TryGetValue(edge.ToId, out target) ||
-                 target == null || !_rects.TryGetValue(target, out var targetRect))
+                 target == null)
         {
             end = new Point(start.X + 70 * _zoom, start.Y);
         }
         else
         {
-            if (!_visible.Contains(target)) return;
-            end = ToScreen(new Point(targetRect.Left, targetRect.Top + targetRect.Height / 2));
+            if (IsCollapsed(from) && IsCollapsed(target) && from.Cluster == target.Cluster)
+            {
+                return;
+            }
+            var targetWorld = EndpointRect(target);
+            if (!targetWorld.HasValue) return;
+            end = ToScreen(new Point(targetWorld.Value.Left,
+                targetWorld.Value.Top + targetWorld.Value.Height / 2));
         }
 
         var incident = _selected != null &&
@@ -485,11 +632,20 @@ public sealed class GraphView : FrameworkElement
         for (var i = _document.Nodes.Count - 1; i >= 0; --i)
         {
             var node = _document.Nodes[i];
-            if (!_visible.Contains(node)) continue;
+            if (!IsNodeVisible(node)) continue;
             if (_rects.TryGetValue(node, out var world) && ToScreen(world).Contains(point))
             {
                 return node;
             }
+        }
+        return null;
+    }
+
+    private string HitTestCluster(Point point)
+    {
+        foreach (var pair in _clusterRects)
+        {
+            if (ToScreen(pair.Value).Contains(point)) return pair.Key;
         }
         return null;
     }
@@ -499,7 +655,7 @@ public sealed class GraphView : FrameworkElement
         base.OnMouseWheel(e);
         var pos = e.GetPosition(this);
         var before = new Point((pos.X - _pan.X) / _zoom, (pos.Y - _pan.Y) / _zoom);
-        _zoom = Math.Clamp(_zoom * (e.Delta > 0 ? 1.12 : 1 / 1.12), 0.35, 3.0);
+        _zoom = Math.Clamp(_zoom * (e.Delta > 0 ? 1.12 : 1 / 1.12), 0.08, 3.0);
         _pan = new Point(pos.X - before.X * _zoom, pos.Y - before.Y * _zoom);
         InvalidateVisual();
         e.Handled = true;
@@ -516,8 +672,20 @@ public sealed class GraphView : FrameworkElement
             var activated = HitTestNode(pos);
             if (activated != null)
             {
+                _dragNode = null;
+                ReleaseMouseCapture();
                 SetSelection(activated, notify: true);
                 NodeActivated?.Invoke(activated);
+                e.Handled = true;
+                return;
+            }
+
+            var cluster = HitTestCluster(pos);
+            if (cluster != null)
+            {
+                _panning = false;
+                ReleaseMouseCapture();
+                SetClusterCollapsed(cluster, false);
                 e.Handled = true;
                 return;
             }
@@ -527,6 +695,11 @@ public sealed class GraphView : FrameworkElement
         if (hit != null)
         {
             SetSelection(hit, notify: true);
+            _dragNode = hit;
+            _dragStart = pos;
+            _dragOrigin = _rects[hit].TopLeft;
+            _dragMoved = false;
+            CaptureMouse();
             e.Handled = true;
             return;
         }
@@ -545,6 +718,23 @@ public sealed class GraphView : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_dragNode != null)
+        {
+            var pos = e.GetPosition(this);
+            var dx = pos.X - _dragStart.X;
+            var dy = pos.Y - _dragStart.Y;
+            if (!_dragMoved && Math.Abs(dx) + Math.Abs(dy) < 3) return;
+            _dragMoved = true;
+            var world = new Point(
+                _dragOrigin.X + dx / _zoom,
+                _dragOrigin.Y + dy / _zoom);
+            _manualPositions[_dragNode] = world;
+            _rects[_dragNode] = new Rect(world.X, world.Y, NodeWidth, NodeHeight);
+            RebuildClusterRects();
+            InvalidateVisual();
+            return;
+        }
+
         if (_panning)
         {
             var pos = e.GetPosition(this);
@@ -557,6 +747,14 @@ public sealed class GraphView : FrameworkElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (_dragNode != null)
+        {
+            _dragNode = null;
+            _dragMoved = false;
+            ReleaseMouseCapture();
+            e.Handled = true;
+            return;
+        }
         if (_panning)
         {
             _panning = false;
