@@ -187,10 +187,11 @@ local result = {
     node_module_name = cfg.module,
     layers = {},
     failures = {},
+    warnings = {},
     nodes = {},
     duplicates = {},
     scope_error = nil,
-    summary = { nodes = 0, edges = 0, dynamic = 0, failed_files = 0, declaration_files = 0 },
+    summary = { nodes = 0, edges = 0, dynamic = 0, failed_files = 0, warning_files = 0, declaration_files = 0 },
 }
 
 local ok, err = pcall(function()
@@ -297,13 +298,39 @@ local ok, err = pcall(function()
         result.duplicates[#result.duplicates + 1] = tostring(M.duplicates[i].id)
     end
 
+    -- Project layer is loaded broadly to catch nodes registered through
+    -- helpers. Failures from files that did not produce a node are runtime
+    -- dependency noise, not graph failures: keep them as warnings.
+    local node_files = {}
+    for i = 1, #M.registry do
+        local src = source_of[M.registry[i]]
+        if src and src.file then
+            node_files[src.file] = true
+        end
+    end
+
+    if #nodes > 0 then
+        local real_failures = {}
+        for i = 1, #result.failures do
+            local f = result.failures[i]
+            if node_files[f.file] then
+                real_failures[#real_failures + 1] = f
+            else
+                result.warnings[#result.warnings + 1] = f
+            end
+        end
+        result.failures = real_failures
+    end
+
     result.summary.nodes = #nodes
     result.summary.failed_files = #result.failures
+    result.summary.warning_files = #result.warnings
     result.empty = #nodes == 0
-    result.ok = #result.failures == 0
+    result.partial = #result.warnings > 0
+    result.ok = #nodes > 0
+        and #result.failures == 0
         and #result.duplicates == 0
         and result.scope_error == nil
-        and not (#nodes == 0 and result.summary.declaration_files > 0)
 end)
 
 if not ok then

@@ -1,5 +1,6 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text.Json;
 
 namespace LuminosaGraphNodeInspector.Model;
@@ -78,6 +79,7 @@ public sealed class GraphDocument
     public readonly List<NodeRecord> Nodes = new();
     public readonly List<string> Duplicates = new();
     public readonly List<string> Failures = new();
+    public readonly List<string> Warnings = new();
 
     public static GraphDocument FromJson(JsonElement root, string projectRoot, string nodeModulePath,
                                          string nodeModuleName)
@@ -174,8 +176,22 @@ public sealed class GraphDocument
             }
         }
 
-        document.Partial = !document.GraphOk &&
-                           (document.Failures.Count > 0 || document.Duplicates.Count > 0 || document.ScopeError != null);
+        if (root.TryGetProperty("warnings", out var warnings) &&
+            warnings.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var w in warnings.EnumerateArray())
+            {
+                if (w.ValueKind != JsonValueKind.Object) continue;
+                var file = ReadString(w, "file") ?? "?";
+                var error = ReadString(w, "error") ?? "";
+                document.Warnings.Add(Path.GetFileName(file) + "：" + error);
+            }
+        }
+
+        document.Partial = document.Warnings.Count > 0 ||
+                           (!document.GraphOk &&
+                            (document.Failures.Count > 0 || document.Duplicates.Count > 0 ||
+                             document.ScopeError != null));
         return document;
     }
 

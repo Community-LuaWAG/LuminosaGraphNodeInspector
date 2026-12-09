@@ -340,17 +340,21 @@ public partial class MainWindow : Window
 
             var document = GraphDocument.FromJson(r, _luminosaRoot, _nodePath, _nodeModule);
             document.Failures.AddRange(failures);
-            document.Partial = !document.GraphOk &&
-                               (failures.Count > 0 || document.Duplicates.Count > 0 ||
-                                document.ScopeError != null);
+            document.Partial = document.Partial || failures.Count > 0;
             _document = document;
+            WarningsList.ItemsSource = document.Warnings;
+            WarningsCountText.Text = document.Warnings.Count == 0
+                ? "无"
+                : (document.Warnings.Count + " 个");
             Graph.SetDocument(document);
             OnNodeSelected(null);
 
-            var partial = document.Partial;
+            var warningText = document.Warnings.Count == 0
+                ? ""
+                : $"（{document.Warnings.Count} 个警告）";
             var scopeError = document.ScopeError;
-            StatusText.Text = (partial ? "扫描部分完成" :
-                               document.GraphOk ? "扫描完成" : "扫描发现契约错误") +
+            StatusText.Text = (document.GraphOk ? "扫描完成" + warningText :
+                               document.Partial ? "扫描部分完成" : "扫描发现契约错误") +
                               (string.IsNullOrEmpty(scopeError) ? "" : "：" + scopeError) +
                               $"（退出码 {outcome.ExitCode}）：{nodes} 结点 ／ {edges} 边" +
                               (outcome.TimedOut ? "　超时" : "");
@@ -390,9 +394,12 @@ public partial class MainWindow : Window
             button.BorderBrush = p.PanelBorder;
         }
 
-        FailuresList.Background = p.GraphBackground;
-        FailuresList.Foreground = p.TextPrimary;
-        FailuresList.BorderBrush = p.PanelBorder;
+        foreach (var list in new[] { FailuresList, WarningsList })
+        {
+            list.Background = p.GraphBackground;
+            list.Foreground = p.TextPrimary;
+            list.BorderBrush = p.PanelBorder;
+        }
 
         Graph.ApplyTheme();
         RenderLayerStates();
@@ -516,6 +523,8 @@ public partial class MainWindow : Window
         SummaryText.Text = "结点 0 ／ 边 0 ／ 动态 0";
         FailuresCountText.Text = "无";
         FailuresList.ItemsSource = null;
+        WarningsCountText.Text = "无";
+        WarningsList.ItemsSource = null;
         RenderLayerStates();
         _document = null;
         _selectedNode = null;

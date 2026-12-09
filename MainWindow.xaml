@@ -52,7 +52,13 @@
                     <TextBlock x:Name="SummaryText" Text="结点 0 ／ 边 0 ／ 动态 0" />
 
                     <Separator Margin="0,12" />
-                    <TextBlock Text="加载失败" FontWeight="Bold" Margin="0,0,0,6" />
+                    <TextBlock Text="加载警告" FontWeight="Bold" Margin="0,0,0,6" />
+                    <TextBlock x:Name="WarningsCountText" Text="无" />
+                    <ListBox x:Name="WarningsList" Margin="0,6,0,0" Height="90"
+                             FontFamily="Consolas" FontSize="11"
+                             ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+
+                    <TextBlock Text="加载失败" FontWeight="Bold" Margin="0,12,0,6" />
                     <TextBlock x:Name="FailuresCountText" Text="无" />
                 </StackPanel>
 
