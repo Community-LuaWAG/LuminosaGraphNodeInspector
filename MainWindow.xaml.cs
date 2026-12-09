@@ -19,6 +19,7 @@ using LuminosaGraphNodeInspector.Graph;
 using LuminosaGraphNodeInspector.Lua;
 using LuminosaGraphNodeInspector.Model;
 using LuminosaGraphNodeInspector.Scan;
+using LuminosaGraphNodeInspector.Settings;
 using LuminosaGraphNodeInspector.Source;
 using LuminosaGraphNodeInspector.Theme;
 using Microsoft.Win32;
@@ -44,6 +45,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         Graph.NodeSelected += OnNodeSelected;
         Graph.NodeActivated += OnNodeActivated;
+
+        // Restore before subscribing; ApplyTheme is called explicitly once.
+        ThemeService.Apply(AppSettings.LoadTheme());
         ThemeService.ThemeChanged += ApplyTheme;
         ApplyTheme();
     }
@@ -51,6 +55,7 @@ public partial class MainWindow : Window
     private void OnToggleTheme(object sender, RoutedEventArgs e)
     {
         ThemeService.Toggle();
+        AppSettings.SaveTheme(ThemeService.Mode);
     }
 
     private void OnFitGraph(object sender, RoutedEventArgs e)
@@ -492,9 +497,11 @@ public partial class MainWindow : Window
     /// <summary>绑定行的显示：短路径 + 完整路径进 ToolTip（窗口装不下长路径）。</summary>
     private void SetBindingText(string path)
     {
-        var lumiDir = Path.GetDirectoryName(path) ?? "";
-        var shortName = "…" + Path.DirectorySeparatorChar + Path.GetFileName(lumiDir)
-                        + Path.DirectorySeparatorChar + Path.GetFileName(path);
+        var parts = path.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+            StringSplitOptions.RemoveEmptyEntries);
+        var shortName = parts.Length <= 4
+            ? path
+            : "…" + Path.DirectorySeparatorChar + string.Join(Path.DirectorySeparatorChar, parts[^4..]);
         BindingText.Text = "已绑定：" + shortName;
         BindingText.ToolTip = path;
     }

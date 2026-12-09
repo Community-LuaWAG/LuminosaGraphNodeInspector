@@ -26,6 +26,12 @@
     <!-- 不要在产物路径里再插一层 net8.0-windows：只要 debug/bin 或 release/bin -->
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <!--
+      KopiLua 1.0.6752.15716 only ships lib/net461. It is a pure managed
+      Lua 5.1 VM and runs on net8.0; NuGet's framework compatibility warning
+      (NU1701) is expected and noisy, not an actual target failure.
+    -->
+    <NoWarn>$(NoWarn);NU1701</NoWarn>
   </PropertyGroup>
 
   <!-- 产物路径：debug/bin 或 release/bin（小写，与作者约定一致） -->
