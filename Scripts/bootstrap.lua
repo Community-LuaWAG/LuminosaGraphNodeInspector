@@ -340,8 +340,8 @@ local ok, err = pcall(function()
             result.skipped_files = skipped
             result.warnings[#result.warnings + 1] = {
                 file = "scan-scope",
-                error = "仅扫描候选结点文件；跳过 " .. skipped ..
-                    " 个无关文件（如需完整扫描可再次运行）",
+                error = "candidate scan only; skipped " .. skipped ..
+                    " unrelated file(s) (run again for a full scan)",
             }
         end
     end

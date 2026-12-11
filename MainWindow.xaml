@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:graph="clr-namespace:LuminosaGraphNodeInspector.Graph"
         Title="LuminosaGraphNodeInspector" Height="760" Width="1240"
+        Icon="LGN.png"
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
 

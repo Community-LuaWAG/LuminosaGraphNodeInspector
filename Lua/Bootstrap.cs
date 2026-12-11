@@ -43,7 +43,9 @@ internal static class Bootstrap
                 throw new InvalidOperationException(
                     "嵌入资源 bootstrap.lua 未找到（检查 csproj 的 EmbeddedResource）");
             }
-            using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false);
+            using var reader = new StreamReader(stream,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+                detectEncodingFromByteOrderMarks: false);
             _scriptText = reader.ReadToEnd();
             return _scriptText;
         }

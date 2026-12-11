@@ -19,6 +19,14 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
+    <Version>0.1.0</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <InformationalVersion>0.1.0</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>LuminosaGraphNodeInspector</Product>
+    <Company>Community-LuaWAG</Company>
+    <ApplicationIcon>LGN.ico</ApplicationIcon>
     <!-- 不做"自动生成 Main"：App.xaml 已经是 ApplicationDefinition -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- 关掉"隐式包含"，避免和显式 ItemGroup 重复 -->
@@ -47,6 +55,8 @@
     <Compile Remove="tests\**\*.cs" />
     <!-- Lua 侧自举脚本：嵌入资源（见 Lua/Bootstrap.cs） -->
     <EmbeddedResource Include="Scripts\bootstrap.lua" />
+    <!-- WPF window icon. The executable icon is LGN.ico via ApplicationIcon. -->
+    <Resource Include="LGN.png" />
     <PackageReference Include="KopiLua" Version="1.0.6752.15716" />
   </ItemGroup>
 

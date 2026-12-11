@@ -760,7 +760,8 @@ public partial class MainWindow : Window
 
         var label = state.Failed == 0 ? "全部成功" :
                     (state.Failed == state.Files ? "全部失败" : "部分失败");
-        target.Text = name.PadRight(8) + label + $"（{state.Files} 文件，失败 {state.Failed}）";
+        target.Text = name.PadRight(8) + label +
+                      $"（加载 {state.Loaded}/{state.Files}，失败 {state.Failed}）";
         target.Foreground = state.Failed == 0
             ? palette.Accent
             : (state.Failed == state.Files ? palette.Error : palette.Warning);
